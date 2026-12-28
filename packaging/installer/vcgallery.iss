@@ -1,5 +1,5 @@
 ; Per-user installer for vcGALLERY. Build with Inno Setup 6:
-;   ISCC.exe /DVersion=1.0.0 packaging\installer\vcgallery.iss
+;   ISCC.exe /DVersion=1.0.1 packaging\installer\vcgallery.iss
 ; The release exe must already exist at target\release\vcgallery.exe.
 ; The output goes to dist\vcGALLERY-v<Version>-setup.exe.
 ;

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
-use gallery_core::{MediaItem, MediaKind, SortKey};
+use gallery_core::{rotate, MediaItem, MediaKind, SortKey};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::app::{post, with_app, App};
@@ -36,6 +36,25 @@ pub struct ViewerState {
     detail: Option<(i64, Image)>,
     /// True size of the item on screen, as the metadata reports it.
     pub dims: Option<(u32, u32)>,
+    /// Unsaved clockwise quarter turns of the item on screen.
+    turns: u8,
+    /// A rotation is being written to disk.
+    saving: bool,
+}
+
+/// `image` turned clockwise by `turns` quarter turns.
+fn turned(image: Image, turns: u8) -> Image {
+    if turns.is_multiple_of(4) {
+        return image;
+    }
+    let Some(src) = image.to_rgba8() else { return image };
+    let (pixels, w, h) = rotate::rotate_pixels(src.as_bytes(), src.width(), src.height(), 32, turns);
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&pixels, w, h))
+}
+
+/// Width and height as shown after `turns`.
+fn turned_size((w, h): (u32, u32), turns: u8) -> (u32, u32) {
+    if turns % 2 == 1 { (h, w) } else { (w, h) }
 }
 
 impl ViewerState {
@@ -213,14 +232,15 @@ impl App {
             if new_item {
                 v.detail_asked = None;
                 v.detail = None;
+                v.turns = 0;
             }
             let img = v.detail.as_ref().filter(|(id, _)| *id == item.id).map(|(_, i)| i.clone());
-            (img.or_else(|| v.full.get(&item.id).cloned()), new_item)
+            (img.or_else(|| v.full.get(&item.id).cloned()).map(|i| turned(i, v.turns)), new_item)
         };
         {
             // Zoom starts at fit for every new item.
             let z = ui.global::<Zoom>();
-            let (fw, fh) = item.meta.width.zip(item.meta.height).unwrap_or((0, 0));
+            let (fw, fh) = turned_size(item.meta.width.zip(item.meta.height).unwrap_or((0, 0)), self.viewer.borrow().turns);
             // A video reports its own size once it is loaded.
             z.set_full_w(if video { 0 } else { fw as i32 });
             z.set_full_h(if video { 0 } else { fh as i32 });
@@ -239,6 +259,7 @@ impl App {
             }
         }
         ui.set_viewer_open(true);
+        self.refresh_rotate_buttons(&item);
         if !was_open {
             ui.invoke_focus_keys();
         }
@@ -404,7 +425,8 @@ impl App {
                     log::debug!("viewer: full-resolution image {}x{} arrived for {id}", buffer.width(), buffer.height());
                     let img = Image::from_rgba8(buffer);
                     self.viewer.borrow_mut().detail = Some((id, img.clone()));
-                    ui.set_viewer_image(img);
+                    let turns = self.viewer.borrow().turns;
+                    ui.set_viewer_image(turned(img, turns));
                 }
                 Ok(_) => {}
                 Err(e) => log::warn!("full-resolution decode failed for {id}: {e}"),
@@ -418,7 +440,8 @@ impl App {
                 // A video's poster never replaces live frames.
                 let has_detail = self.viewer.borrow().detail.as_ref().is_some_and(|(d, _)| *d == id);
                 if current && !has_detail && !self.video_showing_frames(id) {
-                    ui.set_viewer_image(img);
+                    let turns = self.viewer.borrow().turns;
+                    ui.set_viewer_image(turned(img, turns));
                     ui.set_viewer_loading(false);
                 }
             }
@@ -462,6 +485,124 @@ impl App {
             return None;
         }
         self.grid.item_at(v.flat).filter(|it| it.id == v.id)
+    }
+
+    fn refresh_rotate_buttons(&self, item: &MediaItem) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let (turns, saving) = {
+            let v = self.viewer.borrow();
+            (v.turns, v.saving)
+        };
+        ui.set_viewer_can_rotate(item.kind == MediaKind::Photo && rotate::can_rotate(&item.path));
+        ui.set_viewer_unsaved(turns != 0 && !saving);
+    }
+
+    /// Turn the photo on screen by a quarter turn (1 right, -1 left). The file
+    /// is untouched until the rotation is saved.
+    pub fn viewer_rotate(&self, delta: i32) {
+        let Some(item) = self.current_item() else { return };
+        if item.kind != MediaKind::Photo || !rotate::can_rotate(&item.path) || self.slide_active() {
+            return;
+        }
+        let Some(ui) = self.ui.upgrade() else { return };
+        let (image, turns) = {
+            let mut v = self.viewer.borrow_mut();
+            // Still loading, or the last save has not finished.
+            let Some(image) = v.full.get(&item.id).cloned() else { return };
+            if v.saving {
+                return;
+            }
+            v.turns = (i32::from(v.turns) + delta).rem_euclid(4) as u8;
+            // Back to the screen-size picture; zooming asks for detail again.
+            v.detail = None;
+            v.detail_asked = None;
+            (image, v.turns)
+        };
+        ui.set_viewer_image(turned(image, turns));
+        let (w, h) = turned_size(item.meta.width.zip(item.meta.height).unwrap_or((0, 0)), turns);
+        let z = ui.global::<Zoom>();
+        z.set_full_w(w as i32);
+        z.set_full_h(h as i32);
+        z.set_reset_token(z.get_reset_token().wrapping_add(1));
+        self.refresh_rotate_buttons(&item);
+    }
+
+    /// Overwrite the file with the rotation on screen.
+    pub fn viewer_save(&self) {
+        let Some(item) = self.current_item() else { return };
+        let turns = {
+            let mut v = self.viewer.borrow_mut();
+            if v.turns == 0 || v.saving {
+                return;
+            }
+            v.saving = true;
+            v.turns
+        };
+        self.refresh_rotate_buttons(&item);
+        let platform = self.platform;
+        thread::spawn(move || {
+            let result = platform.save_rotation(&item.path, turns).map_err(|e| format!("{e:#}"));
+            post(move |app| app.after_save(item, turns, result));
+        });
+    }
+
+    /// A save finished; `result` is the file's new size and modified time.
+    fn after_save(&self, item: MediaItem, turns: u8, result: Result<Option<(u64, i64)>, String>) {
+        self.viewer.borrow_mut().saving = false;
+        let saved = match result {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.show_error(format!("Couldn't save {}: {e}", util::file_name(&item.path)));
+                if let Some(current) = self.current_item() {
+                    self.refresh_rotate_buttons(&current);
+                }
+                return;
+            }
+        };
+        self.thumbs.borrow_mut().remove(item.id);
+        {
+            let mut v = self.viewer.borrow_mut();
+            // Keep the picture on screen if it is still the one that was saved.
+            let kept = (v.open && v.id == item.id && v.turns == turns).then(|| v.full.get(&item.id).cloned()).flatten();
+            match kept {
+                Some(image) => {
+                    v.full.insert(item.id, turned(image, turns));
+                    v.turns = 0;
+                }
+                None => {
+                    v.full.remove(&item.id);
+                    v.full_order.retain(|&id| id != item.id);
+                }
+            }
+            if v.id == item.id {
+                v.detail = None;
+                v.detail_asked = None;
+            }
+        }
+        if let Some((size, modified)) = saved {
+            let update = |it: &mut MediaItem| {
+                it.size = size;
+                it.modified = modified;
+                if turns % 2 == 1 {
+                    std::mem::swap(&mut it.meta.width, &mut it.meta.height);
+                }
+            };
+            if let Some(it) = Arc::make_mut(&mut *self.all_items.borrow_mut()).iter_mut().find(|i| i.id == item.id) {
+                update(it);
+            }
+            self.opened.borrow_mut().update(item.id, update);
+        }
+        self.regroup(true);
+        let (open, id, flat) = {
+            let v = self.viewer.borrow();
+            (v.open, v.id, v.flat)
+        };
+        if open && id == item.id {
+            self.show_viewer_at(flat);
+        }
+        if item.id > 0 {
+            self.backend.rescan();
+        }
     }
 
     /// "Open with default app" (also the fallback when in-app playback fails).

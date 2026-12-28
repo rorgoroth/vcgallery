@@ -95,6 +95,8 @@ export component ToolbarButton inherits Rectangle {
     in property <color> foreground: Theme.text;
     in property <color> hover-fill: Theme.subtle-hover;
     in property <color> pressed-fill: Theme.subtle-pressed;
+    /// Hide the text where there is no room for it.
+    in property <bool> icon-only;
     callback clicked;
 
     height: 36px;
@@ -114,7 +116,7 @@ export component ToolbarButton inherits Rectangle {
             color: root.foreground;
             width: 16px;
         }
-        Text {
+        if !root.icon-only : Text {
             text: root.text;
             color: root.foreground;
             font-size: 13px;

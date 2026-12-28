@@ -54,6 +54,15 @@ impl ThumbCache {
         }
     }
 
+    /// Forget the thumbnail of a file whose contents changed.
+    pub fn remove(&mut self, id: i64) {
+        if let Some((_, stamp, bytes, _)) = self.map.remove(&id) {
+            self.order.remove(&stamp);
+            self.bytes -= bytes;
+        }
+        self.failed.remove(&id);
+    }
+
     /// Look up and mark as recently used.
     pub fn get(&mut self, id: i64) -> Option<Image> {
         self.stamp += 1;

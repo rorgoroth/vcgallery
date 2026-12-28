@@ -14,6 +14,7 @@ pub mod folders;
 pub mod index;
 pub mod library;
 pub mod opened;
+pub mod rotate;
 pub mod scan;
 pub mod timeline;
 

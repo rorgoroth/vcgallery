@@ -17,8 +17,8 @@ BEGIN
             VALUE "CompanyName", "Vibe Coded With Rust"
             VALUE "InternalName", "vcgallery"
             VALUE "OriginalFilename", "vcgallery.exe"
-            VALUE "FileVersion", "1.0.0"
-            VALUE "ProductVersion", "1.0.0"
+            VALUE "FileVersion", "1.0.1"
+            VALUE "ProductVersion", "1.0.1"
             VALUE "LegalCopyright", "MIT License"
         END
     END

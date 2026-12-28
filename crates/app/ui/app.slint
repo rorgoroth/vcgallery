@@ -65,9 +65,9 @@ export component AppWindow inherits Window {
     in property <float> scan-progress: -1;
     // 0 first scan, 1 ready, 2 empty library, 3 starting
     in property <int> library-state: 3;
-    in-out property <int> sort-index;
+    in-out property <int> sort-index: 1;
     // 0 square-tile grid, 1 mosaic (aspect-ratio rows).
-    in-out property <int> view-mode: 0;
+    in-out property <int> view-mode: 1;
     // 0 videos play in the app, 1 they open in the external default player.
     in-out property <int> video-launch: 0;
     // 0 viewer wheel steps items, 1 it zooms.
@@ -145,6 +145,12 @@ export component AppWindow inherits Window {
     callback viewer-favorite-toggle;
     callback viewer-set-background;
     callback viewer-set-lock-screen;
+    in property <bool> viewer-can-rotate;
+    /// The photo on screen has a rotation that is not saved yet.
+    in property <bool> viewer-unsaved;
+    /// Quarter turns: 1 clockwise, -1 anticlockwise.
+    callback viewer-rotate(int);
+    callback viewer-save;
 
     // --- functions for Rust --------------------------------------------------
     public function apply-theme(dark: bool) {
@@ -202,6 +208,10 @@ export component AppWindow inherits Window {
                     } else if (e.text == "m" || e.text == "M") && !e.modifiers.control {
                         Video.toggle-mute();
                     }
+                    return accept;
+                }
+                if e.modifiers.control && (e.text == "s" || e.text == "S") {
+                    root.viewer-save();
                     return accept;
                 }
                 if e.text == Key.F5 {
@@ -845,6 +855,10 @@ export component AppWindow inherits Window {
             favorite: root.viewer-favorite;
             can-favorite: root.viewer-can-favorite;
             toggle-favorite => { root.viewer-favorite-toggle(); }
+            can-rotate: root.viewer-can-rotate;
+            unsaved: root.viewer-unsaved;
+            rotate(turns) => { root.viewer-rotate(turns); }
+            save => { root.viewer-save(); }
             set-background => { root.viewer-set-background(); }
             set-lock-screen => { root.viewer-set-lock-screen(); }
             close => {

@@ -487,6 +487,10 @@ export component Viewer inherits Rectangle {
     // Set the photo as the desktop wallpaper / the lock screen image.
     callback set-background;
     callback set-lock-screen;
+    in property <bool> can-rotate;
+    in property <bool> unsaved;
+    callback rotate(int);
+    callback save;
 
     public function ask-delete() {
         confirm.show();
@@ -1338,6 +1342,46 @@ export component Viewer inherits Rectangle {
                         }
                     }
 
+                    // JPEG and PNG photos. E7A7 / E7A6 = curved arrows, E74E = Save.
+                    if root.can-rotate : VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            glyph: "\u{E7A7}";
+                            label: "Rotate left";
+                            foreground: white;
+                            hover-fill: #ffffff14;
+                            pressed-fill: #ffffff0a;
+                            enabled: !root.loading;
+                            clicked => { root.rotate(-1); }
+                        }
+                    }
+
+                    if root.can-rotate : VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            glyph: "\u{E7A6}";
+                            label: "Rotate right";
+                            foreground: white;
+                            hover-fill: #ffffff14;
+                            pressed-fill: #ffffff0a;
+                            enabled: !root.loading;
+                            clicked => { root.rotate(1); }
+                        }
+                    }
+
+                    if root.can-rotate : VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            glyph: "\u{E74E}";
+                            label: "Save (Ctrl+S)";
+                            foreground: white;
+                            hover-fill: #ffffff14;
+                            pressed-fill: #ffffff0a;
+                            enabled: root.unsaved;
+                            clicked => { root.save(); }
+                        }
+                    }
+
                     // Photos only: set as desktop background / lock screen.
                     if !root.is-video : VerticalLayout {
                         alignment: center;
@@ -1369,6 +1413,7 @@ export component Viewer inherits Rectangle {
                         ToolbarButton {
                             glyph: "\u{E838}";
                             text: "Open file location";
+                            icon-only: root.width < 1100px;
                             foreground: white;
                             hover-fill: #ffffff14;
                             pressed-fill: #ffffff0a;
@@ -1381,6 +1426,7 @@ export component Viewer inherits Rectangle {
                         delete-btn := ToolbarButton {
                             glyph: "\u{E74D}";
                             text: "Delete";
+                            icon-only: root.width < 1100px;
                             foreground: white;
                             hover-fill: #ffffff14;
                             pressed-fill: #ffffff0a;

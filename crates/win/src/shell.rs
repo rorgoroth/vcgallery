@@ -136,6 +136,14 @@ pub(crate) fn pick_folder(owner: isize) -> Option<PathBuf> {
     }
 }
 
+pub(crate) fn replace_file(target: &Path, replacement: &Path) -> Result<()> {
+    use windows::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_IGNORE_MERGE_ERRORS};
+    unsafe {
+        ReplaceFileW(&hstring(target), &hstring(replacement), None, REPLACEFILE_IGNORE_MERGE_ERRORS, None, None)
+    }
+    .with_context(|| format!("replacing {}", target.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -143,6 +143,12 @@ pub fn reveal_in_explorer(path: &Path) -> Result<()> {
     shell::reveal_in_explorer(path)
 }
 
+/// Replace the contents of `target` with the file `replacement` (which is
+/// consumed), keeping the original's creation date and permissions.
+pub fn replace_file(target: &Path, replacement: &Path) -> Result<()> {
+    shell::replace_file(target, replacement)
+}
+
 /// Move to the Recycle Bin (undoable), without a confirmation dialog.
 /// If the file cannot be recycled (e.g. on a network share) Windows asks the
 /// user before deleting it permanently, rather than deleting it silently.

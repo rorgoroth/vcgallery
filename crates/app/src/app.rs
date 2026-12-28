@@ -193,11 +193,11 @@ impl App {
             pending_scan: Cell::new(false),
             tree: RefCell::new(Vec::new()),
             expanded: RefCell::new(HashSet::new()),
-            sort: Cell::new(SortKey::Taken),
+            sort: Cell::new(SortKey::Modified),
             columns: Cell::new(1),
             tile_px: Cell::new(TILE_DEFAULT),
             top_row: Cell::new(0),
-            mosaic: Cell::new(false),
+            mosaic: Cell::new(true),
             video_launch: Cell::new(false),
             wheel_zoom: Cell::new(false),
             scrub: RefCell::new(Scrub::default()),
@@ -225,9 +225,9 @@ impl App {
         let Some(ui) = self.ui.upgrade() else { return };
         let s = &startup.settings;
         let sort = match s.get(keys::SORT).map(String::as_str) {
-            Some("modified") => SortKey::Modified,
+            Some("taken") => SortKey::Taken,
             Some("name") => SortKey::Name,
-            _ => SortKey::Taken,
+            _ => SortKey::Modified,
         };
         self.sort.set(sort);
         ui.set_sort_index(match sort {
@@ -235,7 +235,7 @@ impl App {
             SortKey::Name => 2,
             SortKey::Taken => 0,
         });
-        let mosaic = matches!(s.get(keys::VIEW_MODE).map(String::as_str), Some("mosaic"));
+        let mosaic = !matches!(s.get(keys::VIEW_MODE).map(String::as_str), Some("grid"));
         self.mosaic.set(mosaic);
         self.grid.set_mosaic(mosaic);
         ui.set_view_mode(if mosaic { 1 } else { 0 });
@@ -394,7 +394,7 @@ impl App {
         let Some(ui) = self.ui.upgrade() else { return };
         let items = self.all_items.borrow().clone();
         let favorites = items.iter().filter(|i| i.favorite).count();
-        let sections = timeline::on_this_day(&items, self.date_sort(), today(), &chrono::Local);
+        let sections = timeline::on_this_day(&items, SortKey::Taken, today(), &chrono::Local);
         let matches: usize = sections.iter().map(|s| s.items.len()).sum();
         ui.set_count_favorites(util::thousands(favorites).into());
         ui.set_count_otd(if matches > 0 { util::thousands(matches) } else { String::new() }.into());
@@ -563,7 +563,7 @@ impl App {
 
         let started = std::time::Instant::now();
         let sections = if matches!(&*self.view.borrow(), View::OnThisDay) {
-            timeline::on_this_day(&items, self.date_sort(), today(), &chrono::Local)
+            timeline::on_this_day(&items, SortKey::Taken, today(), &chrono::Local)
         } else {
             self.backend.group_by_month(&items, self.sort.get(), filter)
         };
@@ -837,15 +837,6 @@ impl App {
         self.backend.clear_pending_thumbnails();
         self.thumbs.borrow_mut().pending.clear(); // in-flight results still arrive
         self.regroup(false);
-    }
-
-    /// The sort key that places a date on the timeline: the name sort has no
-    /// date, so date-based views ("On this day") use the "taken" rule.
-    fn date_sort(&self) -> SortKey {
-        match self.sort.get() {
-            SortKey::Name => SortKey::Taken,
-            key => key,
-        }
     }
 
     /// Grid (square tiles) or mosaic (aspect-ratio rows).
@@ -1246,6 +1237,8 @@ pub fn wire(ui: &AppWindow) {
     ui.on_viewer_play(|| with_app(|a| a.viewer_play()));
     ui.on_viewer_favorite_toggle(|| with_app(|a| a.viewer_favorite()));
     ui.on_viewer_set_background(|| with_app(|a| a.viewer_set_background()));
+    ui.on_viewer_rotate(|turns| with_app(|a| a.viewer_rotate(turns)));
+    ui.on_viewer_save(|| with_app(|a| a.viewer_save()));
     ui.on_viewer_set_lock_screen(|| with_app(|a| a.viewer_set_lock_screen()));
 
     crate::viewer::wire_zoom(ui);

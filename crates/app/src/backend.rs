@@ -256,6 +256,15 @@ impl Platform {
         }
     }
 
+    /// Rotate a photo on disk. Returns its new size and modified time (`None`
+    /// in mock mode, where there is no file).
+    pub fn save_rotation(self, path: &Path, turns: u8) -> Result<Option<(u64, i64)>> {
+        match self {
+            Platform::Real => save_rotation(path, turns).map(Some),
+            Platform::Mock => mock::log_action("save rotation", path).map(|()| None),
+        }
+    }
+
     /// Reads photo / video metadata (date taken, size, duration).
     pub fn metadata_provider(self) -> Arc<dyn MetadataProvider> {
         match self {
@@ -405,6 +414,24 @@ impl Player {
     }
 }
 
+/// Write the rotated picture beside the original, then swap it in, so a
+/// failure part-way never leaves a damaged photo behind.
+fn save_rotation(path: &Path, turns: u8) -> Result<(u64, i64)> {
+    let data = std::fs::read(path)?;
+    let rotated = gallery_core::rotate::rotate_file(path, &data, turns)?;
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".vcg-tmp");
+    let temp = path.with_file_name(name);
+    let written = std::fs::write(&temp, rotated).map_err(Into::into).and_then(|()| gallery_win::replace_file(path, &temp));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
+    let meta = std::fs::metadata(path)?;
+    let modified = meta.modified()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    Ok((meta.len(), modified))
+}
+
 /// The folders to scan at launch. The defaults apply only while no list has
 /// been saved: an empty saved list means the user removed every folder.
 fn startup_roots(saved: Option<&str>, defaults: impl FnOnce() -> Vec<PathBuf>) -> Vec<PathBuf> {
@@ -419,6 +446,19 @@ pub fn parse_roots(s: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_a_rotation_overwrites_the_photo() {
+        let dir = std::env::temp_dir().join(format!("vcgallery-rotate-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("photo.jpg");
+        std::fs::write(&photo, [0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0xFF, 0xD9]).unwrap();
+        let (size, _) = save_rotation(&photo, 1).unwrap();
+        assert_eq!(size, std::fs::read(&photo).unwrap().len() as u64);
+        assert!(size > 8, "an orientation tag was added");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn default_folders_only_until_a_list_is_saved() {

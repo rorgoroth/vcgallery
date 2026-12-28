@@ -55,6 +55,16 @@ impl OpenedState {
         }
     }
 
+    /// Change the item `id` in place.
+    pub fn update(&mut self, id: i64, change: impl Fn(&mut MediaItem)) {
+        if let Some(it) = Arc::make_mut(&mut self.items).iter_mut().find(|i| i.id == id) {
+            change(it);
+        }
+        if let Some(file) = self.file.as_mut().filter(|f| f.id == id) {
+            change(file);
+        }
+    }
+
     /// Replace the list with `listing` (ids assigned here) plus the opened file.
     fn set_listing(&mut self, mut listing: Vec<MediaItem>) {
         if let Some(file) = &self.file {

@@ -16,13 +16,13 @@ Windows 11 split the Photos app in two. The old app became a bare viewer, and th
 
 - **One timeline.** Photos and videos are grouped by month and mixed together. Filter by All, Photos or Videos.
 - **Favorites.** Heart any photo or video; the Favorites view collects them in the same timeline.
-- **On this day.** Photos from today's date in earlier years, grouped by year, with a banner on the All view that you can hide until tomorrow.
+- **On this day.** Photos taken on today's date in earlier years (whatever the sort order), grouped by year, with a banner on the All view that you can hide until tomorrow.
 - **Timeline scrubber.** A strip of years down the right edge of the grid: click or drag it to jump to any month, with the month shown as you drag. It appears when the library is taller than a couple of screens.
 - **Folder tree.** Scans your Pictures and Videos folders by default; add any other folder. Every subfolder shows up in the sidebar with its own count.
-- **Sorting.** Sort by date taken, by date modified, or by file name (A to Z, grouped by the first letter). Adjustable tile size.
-- **Two layouts.** Grid crops every photo into a square tile; Mosaic keeps each photo's shape and fills rows edge to edge. Switch in the gallery toolbar or in Settings.
+- **Sorting.** Sort by date modified (the default), by date taken, or by file name (A to Z, grouped by the first letter). Adjustable tile size.
+- **Two layouts.** Mosaic (the default) keeps each photo's shape and fills rows edge to edge; Grid crops every photo into a square tile. Switch in the gallery toolbar or in Settings.
 - **Fast thumbnails.** Thumbnails come from the Windows shell thumbnail cache, the same one File Explorer uses. HEIC and RAW work when the matching Windows codecs are installed. iCloud and OneDrive online-only files show a cloud icon and are never downloaded in the background.
-- **Viewer.** Click a photo or video and it opens in the same window; the back arrow or Esc returns to the gallery. Keyboard navigation, zoom up to 800% at full resolution, drag to pan with a zoom navigator in the corner, open file location, delete to the Recycle Bin, and set a photo as the desktop background or the lock screen image.
+- **Viewer.** Click a photo or video and it opens in the same window; the back arrow or Esc returns to the gallery. Keyboard navigation, zoom up to 800% at full resolution, drag to pan with a zoom navigator in the corner, open file location, delete to the Recycle Bin, rotate and save JPEG and PNG photos, and set a photo as the desktop background or the lock screen image.
 - **In-app video playback.** Uses Media Foundation with hardware decoding. Seek bar, volume, playback speed, loop, shuffle, zoom and pan, full screen, and controls that hide automatically. Plays what Windows can play — and Settings > Viewer can hand videos to your system's default video player instead.
 - **Configurable mouse wheel.** The wheel can either step through items (the default) or zoom the photo in and out — Settings > Viewer > Mouse wheel. Ctrl + wheel does the other action either way.
 - **Looks like Windows 11.** Mica backdrop, dark and light themes.
@@ -49,6 +49,7 @@ The installer adds vcGALLERY to Open with and to Settings > Default apps. Window
 | Viewer | H | Add / remove favorite (the heart button does the same) |
 | Viewer | Mouse wheel | Previous / next item, or zoom in / out when set in Settings > Viewer; Ctrl + wheel does the other action, Shift + wheel pans while zoomed |
 | Viewer | F5 | Start a slideshow from this item (the Slideshow button in the gallery header starts one from the first item of the view) |
+| Viewer | Ctrl+S | Save a rotation (overwrites the file) |
 | Viewer | Delete | Move to Recycle Bin |
 | Viewer | Esc or Backspace | Leave zoom or full screen first, then go back to the gallery |
 | Slideshow | Space | Pause / resume |
@@ -70,7 +71,7 @@ The installer adds vcGALLERY to Open with and to Settings > Default apps. Window
 
 ## Privacy
 
-vcGALLERY has no account, makes no network requests, and sends no telemetry. The index is stored locally in `%LOCALAPPDATA%\vcGALLERY`. Your files are only read, except when you choose Delete, which sends them to the Recycle Bin.
+vcGALLERY has no account, makes no network requests, and sends no telemetry. The index is stored locally in `%LOCALAPPDATA%\vcGALLERY`. Your files are only read, except when you choose Delete, which sends them to the Recycle Bin, or Save, which overwrites a photo with your rotation.
 
 ## Install
 
