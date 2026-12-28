@@ -1,0 +1,119 @@
+name: build
+
+# Only runs when started by hand: Actions > Release > Run workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    name: Test, build, package and publish
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: Build
+        run: cargo build --release -p vcgallery --locked
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          & $iscc "/DVersion=$version" packaging/installer/vcgallery.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          "SETUP_EXE=$PWD\dist\vcGALLERY-v$version-setup.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Silent install, then check files and registration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appId = '{5BD2436B-AAD4-490D-BB56-F94C31886E27}'
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\vcGALLERY'
+          $p = Start-Process $env:SETUP_EXE -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$PWD\install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer exit code $($p.ExitCode)" }
+
+          function Assert($cond, $msg) { if (-not $cond) { throw "ASSERT FAILED: $msg" } else { Write-Host "ok: $msg" } }
+          Assert (Test-Path "$dir\vcgallery.exe") 'exe installed in LOCALAPPDATA\Programs\vcGALLERY'
+          Assert (Test-Path "$dir\LICENSE") 'LICENSE installed'
+          Assert (Test-Path "$dir\unins000.exe") 'uninstaller installed'
+          $reg = Get-ItemProperty 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
+          Assert ($reg.'vcGALLERY' -eq 'Software\vcGALLERY\Capabilities') 'RegisteredApplications value'
+          Assert (Test-Path 'HKCU:\Software\vcGALLERY\Capabilities\FileAssociations') 'Capabilities key'
+          $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\vcGALLERY.Photo\shell\open\command').'(default)'
+          Assert ($cmd -like "*$dir\vcgallery.exe*") "Photo open command points at the installed exe ($cmd)"
+          Assert (Test-Path 'HKCU:\Software\Classes\Applications\vcgallery.exe\shell\open\command') 'Open with application entry'
+          Assert (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${appId}_is1") 'uninstall entry'
+          Assert (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\vcGALLERY.lnk") 'Start menu shortcut'
+
+      - name: Silent uninstall, then check everything is gone
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appId = '{5BD2436B-AAD4-490D-BB56-F94C31886E27}'
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\vcGALLERY'
+          $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Uninstaller exit code $($p.ExitCode)" }
+          # The uninstaller finishes in a temporary copy of itself; give it a moment.
+          for ($i = 0; $i -lt 60 -and (Test-Path "$dir\vcgallery.exe"); $i++) { Start-Sleep -Seconds 1 }
+
+          function Assert($cond, $msg) { if (-not $cond) { throw "ASSERT FAILED: $msg" } else { Write-Host "ok: $msg" } }
+          Assert (-not (Test-Path "$dir\vcgallery.exe")) 'exe removed'
+          Assert (-not (Test-Path "$dir\unins000.exe")) 'uninstaller removed'
+          $reg = Get-ItemProperty 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
+          Assert ($null -eq $reg.'vcGALLERY') 'RegisteredApplications value removed'
+          Assert (-not (Test-Path 'HKCU:\Software\vcGALLERY')) 'Capabilities key removed'
+          Assert (-not (Test-Path 'HKCU:\Software\Classes\vcGALLERY.Photo')) 'Photo ProgID removed'
+          Assert (-not (Test-Path 'HKCU:\Software\Classes\vcGALLERY.Video')) 'Video ProgID removed'
+          Assert (-not (Test-Path 'HKCU:\Software\Classes\Applications\vcgallery.exe')) 'Open with application entry removed'
+          Assert (-not (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${appId}_is1")) 'uninstall entry removed'
+          Assert (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\vcGALLERY.lnk")) 'Start menu shortcut removed'
+
+      - name: Show the install log on failure
+        if: failure()
+        shell: pwsh
+        run: if (Test-Path install.log) { Get-Content install.log -Tail 80 }
+
+      # Replaces the previous "latest" release and moves its tag to this commit.
+      - name: Publish the "latest" release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = "dist/vcGALLERY-v$env:VERSION-setup.exe"
+          if (-not (Test-Path $setup)) { throw "$setup was not produced" }
+          $date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+          $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
+
+          gh release view latest *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release delete latest --yes --cleanup-tag
+            if ($LASTEXITCODE -ne 0) { throw "could not delete the old release" }
+          }
+          # A leftover tag without a release would keep pointing at an old commit.
+          gh api -X DELETE "repos/$env:GITHUB_REPOSITORY/git/refs/tags/latest" *> $null
+
+          gh release create latest $setup --target $env:GITHUB_SHA --latest `
+            --title "vcGALLERY $env:VERSION ($date)" `
+            --notes "Built from $env:GITHUB_SHA.`n`nSHA-256: $hash"
+          if ($LASTEXITCODE -ne 0) { throw "could not create the release" }

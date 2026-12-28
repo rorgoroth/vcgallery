@@ -1,0 +1,20 @@
+[package]
+name = "gallery-core"
+description = "Platform-independent core of vcGALLERY: media model, folder scan, SQLite index, timeline layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+rayon.workspace = true
+chrono.workspace = true
+crossbeam-channel.workspace = true
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"

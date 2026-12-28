@@ -1,0 +1,430 @@
+// Left navigation pane: views, folders, settings. Collapses to an icon rail.
+import { Theme, Icon, IconButton } from "theme.slint";
+
+export struct FolderEntry {
+    name: string,
+    path: string,
+    count: string,
+    depth: int,
+    has-children: bool,
+    expanded: bool,
+    selected: bool,
+    removable: bool,
+}
+
+component NavItem inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <string> badge;
+    in property <bool> selected;
+    in property <bool> collapsed;
+    callback clicked;
+    // Rail tooltip: asked for after a short hover, with the item's centre in window coordinates.
+    callback show-tip(length);
+    callback hide-tip;
+    property <bool> tip-ready;
+
+    height: 36px;
+    border-radius: 4px;
+    background: ta.pressed ? Theme.subtle-pressed : root.selected ? Theme.subtle-selected : ta.has-hover ? Theme.subtle-hover : transparent;
+    animate background { duration: 83ms; }
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    // Selection pill
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: root.selected ? 16px : 0px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        animate height { duration: 167ms; easing: ease-out; }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: ta.has-hover && root.collapsed && !root.tip-ready;
+        triggered => {
+            root.tip-ready = true;
+            root.show-tip(root.absolute-position.y + root.height / 2);
+        }
+    }
+
+    ta := TouchArea {
+        changed has-hover => {
+            if !self.has-hover {
+                root.tip-ready = false;
+                root.hide-tip();
+            }
+        }
+        clicked => {
+            root.hide-tip();
+            root.clicked();
+        }
+
+        Icon {
+            x: 10px;
+            width: 20px;
+            glyph: root.glyph;
+        }
+
+        Text {
+            x: 44px;
+            width: parent.width - 44px - 52px;
+            text: root.label;
+            color: Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+            opacity: root.collapsed ? 0 : 1;
+            animate opacity { duration: 120ms; }
+        }
+
+        if !root.collapsed : Text {
+            x: parent.width - self.width - 12px;
+            text: root.badge;
+            color: Theme.text-tertiary;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// One row of the folder tree. Looks like NavItem, plus indent and a chevron.
+component FolderRow inherits Rectangle {
+    in property <FolderEntry> entry;
+    in property <bool> collapsed;
+    // False while Settings is open, so no folder looks selected.
+    in property <bool> active: true;
+    property <bool> selected: root.active && root.entry.selected;
+    callback select;
+    callback toggle;
+    callback remove(string);
+    callback show-tip(length);
+    callback hide-tip;
+    property <bool> tip-ready;
+
+    property <length> indent: min(root.entry.depth, 8) * 12px;
+    // The icon rail shows root folders only.
+    property <bool> hidden: root.collapsed && root.entry.depth > 0;
+    property <bool> show-remove: !root.collapsed && root.entry.removable && ta.has-hover;
+
+    // The row itself is 36px; 2px below it is the gap to the next row.
+    height: root.hidden ? 0px : 38px;
+    clip: true;
+
+    Rectangle {
+        y: 0;
+        height: 36px;
+        border-radius: 4px;
+        background: ta.pressed ? Theme.subtle-pressed : root.selected ? Theme.subtle-selected : ta.has-hover ? Theme.subtle-hover : transparent;
+        animate background { duration: 83ms; }
+        accessible-role: tab;
+        accessible-label: root.entry.name;
+        accessible-item-selected: root.selected;
+        accessible-expandable: root.entry.has-children;
+        accessible-expanded: root.entry.expanded;
+        accessible-action-default => { root.select(); }
+        accessible-action-expand => { root.toggle(); }
+
+        // Selection pill
+        Rectangle {
+            x: 0;
+            y: (parent.height - self.height) / 2;
+            width: 3px;
+            height: root.selected ? 16px : 0px;
+            border-radius: 1.5px;
+            background: Theme.accent;
+            animate height { duration: 167ms; easing: ease-out; }
+        }
+
+        Timer {
+            interval: 500ms;
+            running: ta.has-hover && root.collapsed && !root.tip-ready;
+            triggered => {
+                root.tip-ready = true;
+                root.show-tip(root.absolute-position.y + 18px);
+            }
+        }
+
+        ta := TouchArea {
+            changed has-hover => {
+                if !self.has-hover {
+                    root.tip-ready = false;
+                    root.hide-tip();
+                }
+            }
+            clicked => {
+                root.hide-tip();
+                root.select();
+            }
+
+            Icon {
+                x: root.collapsed ? 10px : root.indent + 28px;
+                width: 20px;
+                glyph: "\u{E8B7}";
+            }
+
+            Text {
+                x: root.indent + 54px;
+                width: max(0px, parent.width - self.x - 52px);
+                text: root.entry.name;
+                color: Theme.text;
+                font-size: 14px;
+                vertical-alignment: center;
+                overflow: elide;
+                opacity: root.collapsed ? 0 : 1;
+                animate opacity { duration: 120ms; }
+            }
+
+            if !root.collapsed && !root.show-remove : Text {
+                x: parent.width - self.width - 12px;
+                text: root.entry.count;
+                color: Theme.text-tertiary;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+
+            // Chevron: toggles only (declared after the row area, so it gets the click).
+            if !root.collapsed && root.entry.has-children : Rectangle {
+                x: root.indent + 4px;
+                y: 4px;
+                width: 24px;
+                height: 28px;
+                border-radius: 4px;
+                background: chevron-area.has-hover ? Theme.subtle-hover : transparent;
+                accessible-role: none;
+                Icon {
+                    glyph: root.entry.expanded ? "\u{E70D}" : "\u{E76C}";
+                    font-size: 10px;
+                    color: Theme.text-secondary;
+                }
+
+                chevron-area := TouchArea {
+                    clicked => { root.toggle(); }
+                }
+            }
+
+            // "Remove folder" appears on hover (root folders only).
+            if root.show-remove : Rectangle {
+                x: parent.width - 32px;
+                y: 4px;
+                width: 28px;
+                height: 28px;
+                border-radius: 4px;
+                background: remove-area.has-hover ? Theme.subtle-hover : transparent;
+                accessible-role: button;
+                accessible-label: "Remove folder";
+                Icon {
+                    glyph: "\u{E711}";
+                    font-size: 10px;
+                    color: Theme.text-secondary;
+                }
+
+                remove-area := TouchArea {
+                    clicked => { root.remove(root.entry.name); }
+                }
+            }
+        }
+    }
+}
+
+export component NavPane inherits Rectangle {
+    in property <bool> collapsed;
+    // Tooltip request for the icon rail (the window draws it, outside this clipped pane).
+    in-out property <string> tip-text;
+    in-out property <length> tip-y;
+    in property <int> selected;
+    in property <string> count-all;
+    in property <string> count-photos;
+    in property <string> count-videos;
+    in property <string> count-favorites;
+    in property <string> count-otd;
+    in property <[FolderEntry]> folders;
+    callback select(int);
+    callback add-folder;
+    callback select-folder(string);
+    callback toggle-folder(string);
+    callback remove-folder(string, string);
+    callback toggle-requested;
+
+    clip: true;
+
+    changed collapsed => {
+        root.tip-text = "";
+    }
+
+    VerticalLayout {
+        padding: 4px;
+        padding-top: 6px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            height: 40px;
+            alignment: start;
+            spacing: 8px;
+            IconButton {
+                width: 40px;
+                glyph: "\u{E700}";
+                label: root.collapsed ? "Expand navigation" : "Collapse navigation";
+                clicked => { root.toggle-requested(); }
+            }
+
+            Text {
+                text: "vcGALLERY";
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                opacity: root.collapsed ? 0 : 1;
+            }
+        }
+
+        Rectangle {
+            height: 6px;
+        }
+
+        NavItem {
+            glyph: "\u{E8A9}";
+            label: "All";
+            badge: root.count-all;
+            selected: root.selected == 0;
+            collapsed: root.collapsed;
+            clicked => { root.select(0); }
+            show-tip(y) => {
+                root.tip-text = "All";
+                root.tip-y = y;
+            }
+            hide-tip => { root.tip-text = ""; }
+        }
+
+        NavItem {
+            glyph: "\u{EB9F}";
+            label: "Photos";
+            badge: root.count-photos;
+            selected: root.selected == 1;
+            collapsed: root.collapsed;
+            clicked => { root.select(1); }
+            show-tip(y) => {
+                root.tip-text = "Photos";
+                root.tip-y = y;
+            }
+            hide-tip => { root.tip-text = ""; }
+        }
+
+        NavItem {
+            glyph: "\u{E714}";
+            label: "Videos";
+            badge: root.count-videos;
+            selected: root.selected == 2;
+            collapsed: root.collapsed;
+            clicked => { root.select(2); }
+            show-tip(y) => {
+                root.tip-text = "Videos";
+                root.tip-y = y;
+            }
+            hide-tip => { root.tip-text = ""; }
+        }
+
+        NavItem {
+            glyph: "\u{E006}";
+            label: "Favorites";
+            badge: root.count-favorites;
+            selected: root.selected == 3;
+            collapsed: root.collapsed;
+            clicked => { root.select(3); }
+            show-tip(y) => {
+                root.tip-text = "Favorites";
+                root.tip-y = y;
+            }
+            hide-tip => { root.tip-text = ""; }
+        }
+
+        NavItem {
+            glyph: "\u{E787}";
+            label: "On this day";
+            badge: root.count-otd;
+            selected: root.selected == 4;
+            collapsed: root.collapsed;
+            clicked => { root.select(4); }
+            show-tip(y) => {
+                root.tip-text = "On this day";
+                root.tip-y = y;
+            }
+            hide-tip => { root.tip-text = ""; }
+        }
+
+        Rectangle {
+            height: 13px;
+            Rectangle {
+                x: 8px;
+                y: 6px;
+                width: parent.width - 16px;
+                height: 1px;
+                background: Theme.divider;
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            height: root.collapsed ? 0px : 28px;
+            Text {
+                text: "Folders";
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                opacity: root.collapsed ? 0 : 1;
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-height: folder-list.preferred-height;
+            folder-list := VerticalLayout {
+                alignment: start;
+                spacing: 0px;
+                for folder in root.folders : FolderRow {
+                    entry: folder;
+                    active: root.selected >= 10 && root.selected < 99;
+                    collapsed: root.collapsed;
+                    select => { root.select-folder(folder.path); }
+                    toggle => { root.toggle-folder(folder.path); }
+                    remove(name) => { root.remove-folder(folder.path, name); }
+                    show-tip(y) => {
+                        root.tip-text = folder.name;
+                        root.tip-y = y;
+                    }
+                    hide-tip => { root.tip-text = ""; }
+                }
+                NavItem {
+                    glyph: "\u{E710}";
+                    label: "Add folder";
+                    collapsed: root.collapsed;
+                    clicked => { root.add-folder(); }
+                    show-tip(y) => {
+                        root.tip-text = "Add folder";
+                        root.tip-y = y;
+                    }
+                    hide-tip => { root.tip-text = ""; }
+                }
+            }
+        }
+
+        NavItem {
+            glyph: "\u{E713}";
+            label: "Settings";
+            selected: root.selected == 99;
+            collapsed: root.collapsed;
+            clicked => { root.select(99); }
+            show-tip(y) => {
+                root.tip-text = "Settings";
+                root.tip-y = y;
+            }
+            hide-tip => { root.tip-text = ""; }
+        }
+    }
+}

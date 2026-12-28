@@ -1,0 +1,430 @@
+// The timeline grid: a virtualised ListView of rows. Each row is either a
+// month header or a strip of square tiles. Row heights here must match
+// src/grid.rs (HEADER_FIRST, HEADER, GAP).
+import { ListView } from "std-widgets.slint";
+import { Theme, Icon } from "theme.slint";
+
+export struct TileData {
+    flat: int,
+    thumb: image,
+    has-thumb: bool,
+    failed: bool,
+    // Online-only file (OneDrive / iCloud): no thumbnail without downloading it.
+    cloud: bool,
+    placeholder: color,
+    is-video: bool,
+    favorite: bool,
+    duration: string,
+    // Mosaic layout: (x, width) as fractions of the row's inner width.
+    // Both are zero in the grid layout, which places tiles by column.
+    x-frac: float,
+    w-frac: float,
+}
+
+/// A year label on the timeline scrubber (frac: 0..1 down the track).
+export struct ScrubTick {
+    label: string,
+    frac: float,
+}
+
+export struct RowData {
+    is-header: bool,
+    title: string,
+    subtitle: string,
+    tiles: [TileData],
+}
+
+component TileView inherits Rectangle {
+    in property <TileData> tile;
+    in property <bool> focused;
+    callback activated(int);
+    callback zoom-wheel(length);
+
+    accessible-role: button;
+    accessible-label: (root.tile.is-video ? "Video, " + root.tile.duration : "Photo") + (root.tile.favorite ? ", favorite" : "");
+    accessible-action-default => { root.activated(root.tile.flat); }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.activated(root.tile.flat); }
+        scroll-event(e) => {
+            if e.modifiers.control {
+                root.zoom-wheel(e.delta-y);
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            border-radius: 4px;
+            clip: true;
+            background: root.tile.placeholder;
+
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.tile.thumb;
+                image-fit: cover;
+                opacity: root.tile.has-thumb ? 1 : 0;
+                animate opacity { duration: 220ms; easing: ease-out; }
+                transform-scale: ta.has-hover ? 104% : 100%;
+                animate transform-scale { duration: 300ms; easing: ease-out; }
+            }
+
+            // E753 = Cloud, E7BA = Warning (Segoe Fluent Icons / MDL2)
+            if root.tile.failed : Icon {
+                glyph: root.tile.cloud ? "\u{E753}" : "\u{E7BA}";
+                font-size: root.tile.cloud ? 24px : 20px;
+                color: Theme.text-tertiary;
+            }
+
+            // Hover / press feedback: a light veil and a 1px edge (no layout shift).
+            Rectangle {
+                background: ta.pressed ? #0000002e : ta.has-hover ? #ffffff17 : transparent;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: ta.has-hover && !ta.pressed ? (Theme.dark ? #ffffff59 : #00000047) : transparent;
+                animate background, border-color { duration: 83ms; }
+            }
+
+            // Heart badge for favorites (E00B = HeartFill).
+            if root.tile.favorite : Rectangle {
+                x: parent.width - self.width - 6px;
+                y: 6px;
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.accent;
+                border-width: 1px;
+                border-color: #00000040;
+                Icon {
+                    glyph: "\u{E00B}";
+                    font-size: 11px;
+                    color: white;
+                }
+            }
+
+            if root.tile.is-video : Rectangle {
+                y: parent.height - self.height;
+                height: min(44px, parent.height / 2);
+                background: @linear-gradient(180deg, #00000000 0%, #0000006b 100%);
+            }
+
+            if root.tile.is-video : Rectangle {
+                x: parent.width - self.width - 6px;
+                y: parent.height - self.height - 6px;
+                height: 20px;
+                width: badge.preferred-width;
+                border-radius: 10px;
+                background: #000000a8;
+                badge := HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 8px;
+                    spacing: 5px;
+                    Icon {
+                        glyph: "\u{F5B0}";
+                        font-size: 8px;
+                        color: white;
+                    }
+
+                    Text {
+                        text: root.tile.duration;
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: white;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.focused : Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: 7px;
+        border-width: 2px;
+        border-color: Theme.focus-outer;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: Theme.focus-inner;
+        }
+    }
+}
+
+export component Gallery inherits Rectangle {
+    in property <[RowData]> rows;
+    in property <float> tile-size: 184;
+    // Mosaic layout (aspect-ratio rows) instead of the square-tile grid.
+    in property <bool> mosaic;
+    in property <int> focused-flat: -1;
+    in property <bool> show-focus;
+    in property <string> sticky-title;
+    in property <string> sticky-subtitle;
+    // Timeline scrubber (all computed in src/scrub.rs).
+    in property <[ScrubTick]> scrub-ticks;
+    in property <bool> scrub-visible;
+    in property <float> scrub-pos;
+    in property <string> scrub-label;
+    callback scrub-seek(float);
+    callback scrub-hover(float);
+    // Tile size or grid height changed (the scrubber's offsets depend on both).
+    callback layout-metrics(length, length);
+
+    property <length> gap: 4px;
+    property <length> side-pad: 24px;
+    property <length> inner-width: max(1px, list.visible-width - 2 * root.side-pad);
+    out property <int> columns: max(1, floor((root.inner-width + root.gap) / (root.tile-size * 1px + root.gap)));
+    out property <length> tile-px: (root.inner-width - (root.columns - 1) * root.gap) / root.columns;
+    out property <int> page-rows: max(1, floor(list.visible-height / (root.tile-px + root.gap)));
+    out property <length> view-height: list.visible-height;
+    out property <bool> scrolled: list.content-y < -2px;
+    // Last row reported through top-row-changed (-1: none since the last reset).
+    in-out property <int> reported-top: -1;
+
+    callback columns-changed(int, length);
+    // Ctrl + mouse wheel over the grid (vertical delta).
+    callback zoom-wheel(length);
+    callback tile-activated(int);
+    callback top-row-changed(int);
+
+    changed columns => {
+        root.columns-changed(root.columns, root.tile-px);
+    }
+    changed tile-px => {
+        root.layout-metrics(root.tile-px, root.view-height);
+    }
+    changed view-height => {
+        root.layout-metrics(root.tile-px, root.view-height);
+    }
+    init => {
+        root.columns-changed(root.columns, root.tile-px);
+    }
+
+    public function ensure-row(row: int) {
+        list.ensure-row-visible(row, ScrollBehavior.instant);
+    }
+    public function reset-top() {
+        root.reported-top = -1;
+    }
+    public function set-scroll(y: length) {
+        list.content-y = min(0px, y);
+    }
+
+    list := ListView {
+        for row[ri] in root.rows : Rectangle {
+            height: row.is-header ? (ri == 0 ? 52px : 64px) : root.tile-px + root.gap;
+            // Report the row at the top edge (for the sticky month header and
+            // to keep the place when the column count changes). Scrolling
+            // reports at once; rows created by a jump report after a short
+            // delay, once the ListView has positioned them.
+            property <bool> is-top: self.y + list.content-y <= 0 && self.y + self.height + list.content-y > 0;
+            changed is-top => {
+                if self.is-top && root.reported-top != ri {
+                    root.reported-top = ri;
+                    root.top-row-changed(ri);
+                }
+            }
+            Timer {
+                interval: 60ms;
+                running: is-top && root.reported-top != ri;
+                triggered => {
+                    if is-top && root.reported-top != ri {
+                        root.reported-top = ri;
+                        root.top-row-changed(ri);
+                    }
+                }
+            }
+
+            // Behind the content: lets Ctrl + wheel zoom from the gaps and headers too.
+            TouchArea {
+                scroll-event(e) => {
+                    if e.modifiers.control {
+                        root.zoom-wheel(e.delta-y);
+                        return accept;
+                    }
+                    reject
+                }
+            }
+
+            if row.is-header : HorizontalLayout {
+                padding-left: root.side-pad;
+                padding-right: root.side-pad;
+                padding-bottom: 10px;
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: row.title;
+                    font-family: Theme.display-font;
+                    font-size: 20px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: bottom;
+                }
+
+                Text {
+                    text: row.subtitle;
+                    font-size: 13px;
+                    color: Theme.text-tertiary;
+                    vertical-alignment: bottom;
+                }
+            }
+
+            if !row.is-header : Rectangle {
+                // Width the tiles of this row share (minus the gaps between them).
+                property <length> row-inner: max(1px, root.inner-width - (row.tiles.length - 1) * root.gap);
+                for tile[ti] in row.tiles : TileView {
+                    x: root.mosaic
+                        ? root.side-pad + tile.x-frac * row-inner + ti * root.gap
+                        : root.side-pad + ti * (root.tile-px + root.gap);
+                    y: 0;
+                    width: root.mosaic
+                        ? max(1px, tile.w-frac * row-inner)
+                        : root.tile-px;
+                    height: root.tile-px;
+                    tile: tile;
+                    focused: root.show-focus && tile.flat == root.focused-flat;
+                    activated(f) => { root.tile-activated(f); }
+                    zoom-wheel(d) => { root.zoom-wheel(d); }
+                }
+            }
+        }
+    }
+
+    // Sticky month header while scrolled.
+    if root.scrolled && root.sticky-title != "" : Rectangle {
+        y: 0;
+        height: 44px;
+        background: Theme.layer-solid.with-alpha(0.94);
+        HorizontalLayout {
+            padding-left: root.side-pad;
+            spacing: 10px;
+            alignment: start;
+            Text {
+                text: root.sticky-title;
+                font-family: Theme.display-font;
+                font-size: 15px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.sticky-subtitle;
+                font-size: 12px;
+                color: Theme.text-tertiary;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.divider;
+        }
+    }
+
+    // Timeline scrubber: year labels down the right edge. Click or drag to
+    // jump; the grid's own scrollbar stays to its right.
+    if root.scrub-visible : scrubber := Rectangle {
+        property <length> pad: 8px;
+        property <bool> active: ta.has-hover || ta.pressed;
+        property <float> pointer-frac: clamp((ta.mouse-y - self.pad) / max(1px, self.height - 2 * self.pad), 0, 1);
+        property <float> shown-frac: self.active ? self.pointer-frac : clamp(root.scrub-pos, 0, 1);
+        property <length> thumb-y: self.pad + self.shown-frac * (self.height - 2 * self.pad);
+
+        x: parent.width - self.width - 14px;
+        y: 52px;
+        width: 48px;
+        height: parent.height - 52px - 12px;
+        accessible-role: slider;
+        accessible-label: "Timeline";
+
+        Rectangle {
+            background: scrubber.active ? Theme.flyout.with-alpha(0.95) : transparent;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: scrubber.active ? Theme.flyout-stroke : transparent;
+            animate background, border-color { duration: 120ms; }
+        }
+
+        for tick in root.scrub-ticks : Text {
+            x: 0;
+            width: parent.width - 20px;
+            y: scrubber.pad + tick.frac * (scrubber.height - 2 * scrubber.pad) - self.height / 2;
+            height: 16px;
+            text: tick.label;
+            font-size: 11px;
+            font-weight: scrubber.active ? 600 : 400;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            color: scrubber.active ? Theme.text-secondary : Theme.text-tertiary;
+            opacity: scrubber.active ? 1 : 0;
+            animate opacity { duration: 120ms; }
+        }
+
+        // Position marker: where the grid is now, or where the pointer is.
+        Rectangle {
+            x: parent.width - self.width - 6px;
+            y: scrubber.thumb-y - self.height / 2;
+            width: scrubber.active ? 14px : 10px;
+            height: scrubber.active ? 6px : 4px;
+            border-radius: self.height / 2;
+            background: Theme.accent;
+            animate width, height { duration: 100ms; }
+        }
+
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.move {
+                    if self.pressed {
+                        root.scrub-seek(scrubber.pointer-frac);
+                    } else {
+                        root.scrub-hover(scrubber.pointer-frac);
+                    }
+                } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    root.scrub-seek(scrubber.pointer-frac);
+                }
+            }
+            scroll-event(e) => {
+                if e.modifiers.control {
+                    root.zoom-wheel(e.delta-y);
+                    return accept;
+                }
+                reject
+            }
+        }
+
+        // The month under the pointer, beside the thumb.
+        if scrubber.active && root.scrub-label != "" : Rectangle {
+            width: month.preferred-width + 28px;
+            height: 36px;
+            x: -self.width - 6px;
+            y: min(max(scrubber.thumb-y - self.height / 2, -40px), scrubber.height - self.height + 8px);
+            border-radius: 8px;
+            background: Theme.flyout;
+            border-width: 1px;
+            border-color: Theme.flyout-stroke;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000040;
+            drop-shadow-offset-y: 2px;
+            month := Text {
+                text: root.scrub-label;
+                font-family: Theme.display-font;
+                font-size: 15px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

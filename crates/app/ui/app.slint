@@ -1,0 +1,919 @@
+// vcGALLERY main window.
+import { ComboBox, Slider, Spinner, Palette } from "std-widgets.slint";
+import { Theme, Icon, IconButton, ToolbarButton } from "components/theme.slint";
+import { NavPane, FolderEntry } from "components/nav.slint";
+import { ConfirmDialog } from "components/dialogs.slint";
+import { TipBubble } from "components/tip.slint";
+import { Gallery, RowData, ScrubTick, TileData } from "components/grid.slint";
+import { FirstScanState, EmptyState } from "components/states.slint";
+import { Viewer, Video, Zoom, Slide } from "components/viewer.slint";
+import { SettingsPage } from "components/settings.slint";
+
+export { Theme, FolderEntry, RowData, TileData, Video, Zoom, Slide }
+
+export component AppWindow inherits Window {
+    title: root.viewer-open && root.viewer-title != "" ? root.viewer-title + " \u{2014} vcGALLERY" : "vcGALLERY";
+    icon: @image-url("../../../assets/icon-256.png");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 640px;
+    min-height: 480px;
+    background: Theme.mica ? transparent : Theme.base;
+    default-font-family: Theme.ui-font;
+    default-font-size: 14px;
+
+    // --- state from Rust ---------------------------------------------------
+    in property <string> version;
+    in property <bool> mock;
+    in-out property <bool> nav-collapsed;
+    // Narrow windows show the icon rail whatever the saved preference is
+    // (the preference itself is left alone and applies again when wide).
+    property <bool> narrow: root.width < 1000px;
+    // The user opened the full pane in a narrow window.
+    property <bool> nav-peek;
+    property <bool> nav-rail: root.narrow ? !root.nav-peek : root.nav-collapsed;
+    // Width the nav pane is heading to (its own width follows with an animation).
+    property <length> nav-target: root.nav-rail ? 48px : 256px;
+    // Folder waiting for the "Remove folder?" confirmation.
+    property <string> remove-path;
+    property <string> remove-name;
+    property <bool> remove-ask;
+    property <length> wheel-accum;
+    changed narrow => {
+        root.nav-peek = false;
+    }
+    in-out property <int> selected-nav: 0;
+    in-out property <bool> settings-open;
+    in property <string> count-all: "0";
+    in property <string> count-photos: "0";
+    in property <string> count-videos: "0";
+    in property <string> count-favorites: "0";
+    in property <string> count-otd;
+    in property <[FolderEntry]> folders;
+    in property <[FolderEntry]> roots;
+    in property <string> view-title: "All";
+    in property <string> view-subtitle;
+    in property <bool> view-empty;
+    in property <string> view-empty-text;
+    in property <string> view-empty-body;
+    // "On this day" banner above the All view.
+    in property <bool> otd-visible;
+    in property <string> otd-text;
+    in property <[image]> otd-thumbs;
+    in property <bool> scanning;
+    in property <string> scan-text;
+    in property <float> scan-progress: -1;
+    // 0 first scan, 1 ready, 2 empty library, 3 starting
+    in property <int> library-state: 3;
+    in-out property <int> sort-index;
+    // 0 square-tile grid, 1 mosaic (aspect-ratio rows).
+    in-out property <int> view-mode: 0;
+    // 0 videos play in the app, 1 they open in the external default player.
+    in-out property <int> video-launch: 0;
+    // 0 viewer wheel steps items, 1 it zooms.
+    in-out property <int> wheel-action: 0;
+    in-out property <float> tile-size: 184;
+    in property <[RowData]> rows;
+    in-out property <int> focused-flat: -1;
+    in-out property <bool> show-focus;
+    in property <string> sticky-title;
+    in property <string> sticky-subtitle;
+    in property <[ScrubTick]> scrub-ticks;
+    in property <bool> scrub-visible;
+    in property <float> scrub-pos;
+    in property <string> scrub-label;
+    in property <string> error-text;
+    /// Settings > Default app: 0 not registered, 1 registered.
+    in property <int> default-app-mode;
+    out property <int> columns: gallery.columns;
+    out property <length> grid-view-height: gallery.view-height;
+
+    // The open photo or video, shown over the gallery.
+    in property <bool> viewer-open;
+    in property <image> viewer-image;
+    in property <string> viewer-title;
+    in property <string> viewer-subtitle;
+    in property <string> viewer-details;
+    in property <string> viewer-position;
+    in property <string> viewer-error;
+    in property <bool> viewer-is-video;
+    in property <string> viewer-duration;
+    in property <bool> viewer-loading;
+    in property <bool> viewer-has-prev;
+    in property <bool> viewer-has-next;
+    in property <bool> viewer-favorite;
+    in property <bool> viewer-can-favorite;
+
+    // --- callbacks to Rust ---------------------------------------------------
+    callback nav-select(int);
+    callback nav-toggled(bool);
+    callback add-folder;
+    callback select-folder(string);
+    callback toggle-folder(string);
+    callback remove-folder(string);
+    callback sort-selected(int);
+    callback view-mode-selected(int);
+    callback video-launch-selected(int);
+    callback wheel-action-selected(int);
+    callback tile-size-committed(float);
+    callback columns-changed(int, length);
+    callback rescan;
+    callback tile-activated(int);
+    // 0 left, 1 right, 2 up, 3 down, 4 page up, 5 page down, 6 home, 7 end, 8 enter
+    callback grid-nav(int, int);
+    callback top-row-changed(int);
+    callback scrub-seek(float);
+    callback scrub-hover(float);
+    callback layout-metrics(length, length);
+    callback toggle-favorite-focused;
+    // The Slideshow button: from the first item of the view, in the viewer window.
+    callback slideshow-start;
+    callback otd-open;
+    callback otd-dismiss;
+    callback dismiss-error;
+    callback open-with-add;
+    callback open-with-remove;
+    callback choose-default-apps;
+
+    // Back arrow and Esc (the caption button is handled by the window itself).
+    callback viewer-close;
+    callback viewer-step(int);
+    callback viewer-jump(bool);
+    callback viewer-reveal;
+    callback viewer-delete;
+    callback viewer-play;
+    callback viewer-favorite-toggle;
+    callback viewer-set-background;
+    callback viewer-set-lock-screen;
+
+    // --- functions for Rust --------------------------------------------------
+    public function apply-theme(dark: bool) {
+        Theme.dark = dark;
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    public function focus-keys() {
+        keys.focus();
+    }
+    public function ensure-row(row: int) {
+        gallery.ensure-row(row);
+    }
+    public function set-scroll(y: length) {
+        gallery.set-scroll(y);
+    }
+    public function scroll-to-top() {
+        gallery.set-scroll(0px);
+    }
+    // Call after the rows model was reset.
+    public function reset-top() {
+        gallery.reset-top();
+    }
+
+    function ask-remove(path: string, name: string) {
+        root.remove-path = path;
+        root.remove-name = name;
+        root.remove-ask = true;
+    }
+
+    function zoom(steps: int) {
+        root.tile-size = clamp(root.tile-size + steps * 24, 96, 320);
+        root.tile-size-committed(root.tile-size);
+    }
+
+    keys := FocusScope {
+        init => {
+            self.focus();
+        }
+
+        key-pressed(e) => {
+            if root.viewer-open {
+                if Slide.active {
+                    if e.text == Key.Escape {
+                        Slide.exit();
+                    } else if e.text == Key.Space {
+                        viewer.poke();
+                        Slide.toggle-pause();
+                    } else if e.text == Key.LeftArrow || e.text == Key.UpArrow || e.text == Key.PageUp {
+                        Slide.prev();
+                    } else if e.text == Key.RightArrow || e.text == Key.DownArrow || e.text == Key.PageDown {
+                        Slide.next();
+                    } else if (e.text == "s" || e.text == "S") && !e.modifiers.control {
+                        viewer.poke();
+                        Slide.toggle-shuffle();
+                    } else if (e.text == "m" || e.text == "M") && !e.modifiers.control {
+                        Video.toggle-mute();
+                    }
+                    return accept;
+                }
+                if e.text == Key.F5 {
+                    Slide.start(true);
+                    return accept;
+                }
+                if viewer.handle-key(e) {
+                    return accept;
+                }
+                // F11 toggles full screen for photos and videos.
+                if e.text == Key.F11 {
+                    Video.toggle-fullscreen();
+                    return accept;
+                }
+                // Esc leaves full screen first, then closes the viewer.
+                if e.text == Key.Escape && Video.fullscreen {
+                    Video.toggle-fullscreen();
+                    return accept;
+                }
+                if (e.text == "h" || e.text == "H") && !e.modifiers.control && !e.modifiers.alt {
+                    root.viewer-favorite-toggle();
+                    return accept;
+                }
+                if root.viewer-is-video && !e.modifiers.control && !e.modifiers.alt {
+                    viewer.poke();
+                    if e.text == Key.Space || e.text == Key.Return || e.text == "k" || e.text == "K" {
+                        viewer.toggle-play();
+                        return accept;
+                    }
+                    if e.text == "j" || e.text == "J" {
+                        Video.seek-by(-10000);
+                        return accept;
+                    }
+                    if e.text == "l" || e.text == "L" {
+                        Video.seek-by(10000);
+                        return accept;
+                    }
+                    if e.modifiers.shift && e.text == Key.LeftArrow {
+                        Video.seek-by(-5000);
+                        return accept;
+                    }
+                    if e.modifiers.shift && e.text == Key.RightArrow {
+                        Video.seek-by(5000);
+                        return accept;
+                    }
+                    if e.text == "r" || e.text == "R" {
+                        Video.toggle-loop-key();
+                        return accept;
+                    }
+                    if e.text == "s" || e.text == "S" {
+                        Video.toggle-shuffle();
+                        return accept;
+                    }
+                    if e.text == ">" || (e.modifiers.shift && e.text == ".") {
+                        Video.rate-step(1);
+                        return accept;
+                    }
+                    if e.text == "<" || (e.modifiers.shift && e.text == ",") {
+                        Video.rate-step(-1);
+                        return accept;
+                    }
+                    if e.text == "m" || e.text == "M" {
+                        Video.toggle-mute();
+                        return accept;
+                    }
+                    if e.text == "f" || e.text == "F" {
+                        Video.toggle-fullscreen();
+                        return accept;
+                    }
+                    if e.text == Key.UpArrow {
+                        Video.volume-step(0.1);
+                        return accept;
+                    }
+                    if e.text == Key.DownArrow {
+                        Video.volume-step(-0.1);
+                        return accept;
+                    }
+                    if e.text.character-count == 1 && e.text.is-float() {
+                        // 0-9: jump to 0%..90%
+                        Video.seek-fraction(e.text.to-float() / 10);
+                        return accept;
+                    }
+                }
+                if e.text == Key.Escape || e.text == Key.Backspace {
+                    root.viewer-close();
+                } else if e.text == Key.LeftArrow || e.text == Key.PageUp || e.text == Key.UpArrow {
+                    root.viewer-step(-1);
+                } else if e.text == Key.RightArrow || e.text == Key.PageDown || e.text == Key.DownArrow {
+                    root.viewer-step(1);
+                } else if e.text == Key.Home {
+                    root.viewer-jump(false);
+                } else if e.text == Key.End {
+                    root.viewer-jump(true);
+                } else if e.text == Key.Delete {
+                    viewer.ask-delete();
+                } else {
+                    return reject;
+                }
+                return accept;
+            }
+            if e.modifiers.control && e.text == "1" {
+                root.nav-select(0);
+                return accept;
+            }
+            if e.modifiers.control && e.text == "2" {
+                root.nav-select(1);
+                return accept;
+            }
+            if e.modifiers.control && e.text == "3" {
+                root.nav-select(2);
+                return accept;
+            }
+            if e.text == Key.F5 {
+                root.rescan();
+                return accept;
+            }
+            if e.text == "+" || e.text == "=" {
+                root.zoom(1);
+                return accept;
+            }
+            if e.text == "-" || e.text == "_" {
+                root.zoom(-1);
+                return accept;
+            }
+            if root.settings-open {
+                if e.text == Key.Escape {
+                    // back to the gallery view that was open
+                    root.nav-select(-1);
+                    return accept;
+                }
+                return reject;
+            }
+            if root.library-state != 1 || root.view-empty {
+                return reject;
+            }
+            if e.text == Key.LeftArrow {
+                root.grid-nav(0, gallery.page-rows);
+            } else if e.text == Key.RightArrow {
+                root.grid-nav(1, gallery.page-rows);
+            } else if e.text == Key.UpArrow {
+                root.grid-nav(2, gallery.page-rows);
+            } else if e.text == Key.DownArrow {
+                root.grid-nav(3, gallery.page-rows);
+            } else if e.text == Key.PageUp {
+                root.grid-nav(4, gallery.page-rows);
+            } else if e.text == Key.PageDown {
+                root.grid-nav(5, gallery.page-rows);
+            } else if e.text == Key.Home {
+                root.grid-nav(6, gallery.page-rows);
+            } else if e.text == Key.End {
+                root.grid-nav(7, gallery.page-rows);
+            } else if e.text == Key.Return || e.text == Key.Space {
+                root.grid-nav(8, gallery.page-rows);
+            } else if (e.text == "h" || e.text == "H") && !e.modifiers.control && !e.modifiers.alt {
+                root.toggle-favorite-focused();
+            } else if e.text == Key.Escape {
+                root.show-focus = false;
+            } else {
+                return reject;
+            }
+            accept
+        }
+
+        // The nav animates its width, but the gallery lays out for the nav's
+        // final width straight away and is only clipped by the moving edge (it
+        // stays anchored to the card's left edge), so the grid is laid out once
+        // per toggle instead of once per frame.
+        Rectangle {
+            nav := NavPane {
+                x: 0;
+                y: 0;
+                height: parent.height;
+                width: root.nav-target;
+                // The short delay lets the one-off grid relayout frame land before the
+                // pane starts moving, so the motion has no jump at the start.
+                animate width { delay: 35ms; duration: 200ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+                collapsed: root.nav-rail;
+                selected: root.selected-nav;
+                count-all: root.count-all;
+                count-photos: root.count-photos;
+                count-videos: root.count-videos;
+                count-favorites: root.count-favorites;
+                count-otd: root.count-otd;
+                folders: root.folders;
+                select(i) => {
+                    root.nav-select(i);
+                    keys.focus();
+                }
+                add-folder => { root.add-folder(); }
+                select-folder(p) => {
+                    root.select-folder(p);
+                    keys.focus();
+                }
+                toggle-folder(p) => { root.toggle-folder(p); }
+                remove-folder(p, n) => { root.ask-remove(p, n); }
+                toggle-requested => {
+                    if root.narrow {
+                        root.nav-peek = !root.nav-peek;
+                    } else {
+                        root.nav-collapsed = !root.nav-collapsed;
+                        root.nav-toggled(root.nav-collapsed);
+                    }
+                }
+            }
+
+            // Content "card" on top of the base layer, Windows 11 style.
+            Rectangle {
+                x: nav.width;
+                y: 0;
+                width: parent.width - nav.width;
+                height: parent.height;
+                card := Rectangle {
+                    x: 0;
+                    y: 0;
+                    // Run past the right/bottom edges so only the top-left corner shows.
+                    width: parent.width + 2px;
+                    height: parent.height + 2px;
+                    background: Theme.layer;
+                    border-top-left-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.layer-stroke;
+                    clip: true;
+
+                    VerticalLayout {
+                        x: 0;
+                        y: 0;
+                        width: root.width - root.nav-target + 2px;
+                        height: parent.height;
+                        padding-right: 2px;
+                        padding-bottom: 2px;
+
+                        // Top bar
+                        if !root.settings-open : HorizontalLayout {
+                            padding-left: 24px;
+                            padding-right: 16px;
+                            padding-top: 16px;
+                            padding-bottom: 8px;
+                            spacing: 8px;
+                            height: 76px;
+
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 0px;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: root.view-title;
+                                    font-family: Theme.display-font;
+                                    font-size: 28px;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    overflow: elide;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: start;
+                                    Text {
+                                        text: root.library-state == 1 ? root.view-subtitle : "";
+                                        font-size: 13px;
+                                        color: Theme.text-secondary;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    if root.scanning && root.library-state == 1 : HorizontalLayout {
+                                        spacing: 6px;
+                                        Spinner {
+                                            width: 12px;
+                                            height: 12px;
+                                            indeterminate: true;
+                                        }
+
+                                        Text {
+                                            text: root.scan-text;
+                                            font-size: 12px;
+                                            color: Theme.text-tertiary;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                ComboBox {
+                                    width: root.width < 900px ? 96px : 112px;
+                                    model: ["Grid", "Mosaic"];
+                                    current-index <=> root.view-mode;
+                                    enabled: root.library-state == 1;
+                                    selected => {
+                                        root.view-mode-selected(self.current-index);
+                                        keys.focus();
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                ComboBox {
+                                    width: root.width < 900px ? 136px : 160px;
+                                    model: ["Date taken", "Date modified", "Name"];
+                                    current-index <=> root.sort-index;
+                                    enabled: root.library-state == 1;
+                                    selected => {
+                                        root.sort-selected(self.current-index);
+                                        keys.focus();
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 4px;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 2px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        width: 28px;
+                                        height: 28px;
+                                        glyph: "\u{E71F}";
+                                        glyph-size: 12px;
+                                        label: "Smaller thumbnails (\u{2212})";
+                                        enabled: root.library-state == 1 && root.tile-size > 96;
+                                        clicked => {
+                                            root.zoom(-1);
+                                            keys.focus();
+                                        }
+                                    }
+                                }
+
+                                // The slider gives way in narrow windows; the buttons stay.
+                                if root.width >= 800px : VerticalLayout {
+                                    alignment: center;
+                                    Slider {
+                                        width: 110px;
+                                        minimum: 96;
+                                        maximum: 320;
+                                        value <=> root.tile-size;
+                                        enabled: root.library-state == 1;
+                                        released(v) => {
+                                            root.tile-size-committed(v);
+                                            keys.focus();
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        width: 28px;
+                                        height: 28px;
+                                        glyph: "\u{E8A3}";
+                                        glyph-size: 16px;
+                                        label: "Larger thumbnails (+)";
+                                        enabled: root.library-state == 1 && root.tile-size < 320;
+                                        clicked => {
+                                            root.zoom(1);
+                                            keys.focus();
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.library-state == 1 && !root.view-empty : VerticalLayout {
+                                alignment: center;
+                                if root.width >= 900px : ToolbarButton {
+                                    glyph: "\u{E768}";
+                                    text: "Slideshow";
+                                    clicked => {
+                                        root.slideshow-start();
+                                        keys.focus();
+                                    }
+                                }
+                                if root.width < 900px : IconButton {
+                                    glyph: "\u{E768}";
+                                    label: "Slideshow";
+                                    clicked => {
+                                        root.slideshow-start();
+                                        keys.focus();
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    glyph: "\u{E72C}";
+                                    label: "Rescan (F5)";
+                                    enabled: !root.scanning;
+                                    clicked => {
+                                        root.rescan();
+                                        keys.focus();
+                                    }
+                                }
+                            }
+                        }
+
+                        // "On this day" banner (All view only; the grid below keeps its own scrolling)
+                        if root.otd-visible && root.selected-nav == 0 && !root.settings-open && root.library-state == 1 && !root.view-empty : Rectangle {
+                            height: 64px;
+                            Rectangle {
+                                x: 24px;
+                                y: 2px;
+                                width: parent.width - 24px - 16px - 2px;
+                                height: 56px;
+                                border-radius: 8px;
+                                background: banner-ta.has-hover ? Theme.subtle-selected : Theme.subtle-hover;
+                                border-width: 1px;
+                                border-color: Theme.divider;
+                                animate background { duration: 83ms; }
+                                accessible-role: button;
+                                accessible-label: root.otd-text;
+                                accessible-action-default => { root.otd-open(); }
+
+                                banner-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.otd-open();
+                                        keys.focus();
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 6px;
+                                    spacing: 12px;
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        alignment: center;
+                                        for img in root.otd-thumbs : VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 40px;
+                                                height: 40px;
+                                                border-radius: 4px;
+                                                clip: true;
+                                                background: Theme.subtle-selected;
+                                                Image {
+                                                    width: parent.width;
+                                                    height: parent.height;
+                                                    source: img;
+                                                    image-fit: cover;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        spacing: 1px;
+                                        Text {
+                                            text: root.otd-text;
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                            color: Theme.text;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: "Open to see them";
+                                            font-size: 12px;
+                                            color: Theme.text-tertiary;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconButton {
+                                            width: 32px;
+                                            height: 32px;
+                                            glyph: "\u{E711}";
+                                            glyph-size: 12px;
+                                            label: "Hide until tomorrow";
+                                            clicked => {
+                                                root.otd-dismiss();
+                                                keys.focus();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Main area
+                        Rectangle {
+                            vertical-stretch: 1;
+
+                            gallery := Gallery {
+                                visible: !root.settings-open && root.library-state == 1 && !root.view-empty;
+                                rows: root.rows;
+                                tile-size: root.tile-size;
+                                mosaic: root.view-mode == 1;
+                                focused-flat: root.focused-flat;
+                                show-focus: root.show-focus;
+                                sticky-title: root.sticky-title;
+                                sticky-subtitle: root.sticky-subtitle;
+                                scrub-ticks: root.scrub-ticks;
+                                scrub-visible: root.scrub-visible;
+                                scrub-pos: root.scrub-pos;
+                                scrub-label: root.scrub-label;
+                                scrub-seek(f) => { root.scrub-seek(f); }
+                                scrub-hover(f) => { root.scrub-hover(f); }
+                                layout-metrics(px, h) => { root.layout-metrics(px, h); }
+                                columns-changed(c, px) => { root.columns-changed(c, px); }
+                                zoom-wheel(d) => {
+                                    // One step per wheel notch (a notch is about 120 px).
+                                    root.wheel-accum += d;
+                                    if abs(root.wheel-accum) >= 60px {
+                                        root.zoom(root.wheel-accum > 0px ? 1 : -1);
+                                        root.wheel-accum = 0px;
+                                    }
+                                }
+                                top-row-changed(r) => { root.top-row-changed(r); }
+                                tile-activated(f) => {
+                                    root.tile-activated(f);
+                                    keys.focus();
+                                }
+                            }
+
+                            if !root.settings-open && root.library-state == 0 : FirstScanState {
+                                progress-text: root.scan-text;
+                                progress: root.scan-progress;
+                            }
+
+                            if !root.settings-open && root.library-state == 2 : EmptyState {
+                                title: "No photos or videos yet";
+                                body: "vcGALLERY looks in your Pictures and Videos folders. Add another folder, like a camera backup or an external drive, to see more.";
+                                add-folder => { root.add-folder(); }
+                            }
+
+                            if !root.settings-open && root.library-state == 1 && root.view-empty : EmptyState {
+                                glyph: root.selected-nav == 2 ? "\u{E714}" : root.selected-nav == 3 ? "\u{E006}" : root.selected-nav == 4 ? "\u{E787}" : "\u{EB9F}";
+                                title: root.view-empty-text;
+                                body: root.view-empty-body;
+                                show-button: root.selected-nav >= 10 && root.selected-nav < 99;
+                                add-folder => { root.add-folder(); }
+                            }
+
+                            if root.settings-open : SettingsPage {
+                                sort-index <=> root.sort-index;
+                                view-mode <=> root.view-mode;
+                                video-launch <=> root.video-launch;
+                                wheel-action <=> root.wheel-action;
+                                tile-size <=> root.tile-size;
+                                folders: root.roots;
+                                version: root.version;
+                                mock: root.mock;
+                                sort-selected(i) => { root.sort-selected(i); }
+                                view-mode-selected(i) => { root.view-mode-selected(i); }
+                                video-launch-selected(i) => { root.video-launch-selected(i); }
+                                wheel-action-selected(i) => { root.wheel-action-selected(i); }
+                                tile-size-committed(v) => { root.tile-size-committed(v); }
+                                add-folder => { root.add-folder(); }
+                                remove-folder(p, n) => { root.ask-remove(p, n); }
+                                rescan => { root.rescan(); }
+                                default-app-mode: root.default-app-mode;
+                                open-with-add => { root.open-with-add(); }
+                                open-with-remove => { root.open-with-remove(); }
+                                choose-default-apps => { root.choose-default-apps(); }
+                            }
+                        }
+
+                        // Info bar for non-fatal errors
+                        if root.error-text != "" : Rectangle {
+                            height: 48px;
+                            Rectangle {
+                                x: 16px;
+                                y: 0;
+                                width: parent.width - 32px;
+                                height: 40px;
+                                border-radius: 6px;
+                                background: Theme.warning-bg;
+                                border-width: 1px;
+                                border-color: Theme.card-stroke;
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 4px;
+                                    spacing: 12px;
+                                    Icon {
+                                        glyph: "\u{E7BA}";
+                                        color: Theme.warning-icon;
+                                        width: 16px;
+                                    }
+
+                                    Text {
+                                        text: root.error-text;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconButton {
+                                            width: 32px;
+                                            height: 32px;
+                                            glyph: "\u{E711}";
+                                            glyph-size: 12px;
+                                            label: "Dismiss";
+                                            clicked => { root.dismiss-error(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Icon-rail tooltips (drawn here because the nav pane clips its content).
+        if root.nav-rail && nav.tip-text != "" : TipBubble {
+            x: 52px;
+            y: nav.tip-y - self.height / 2;
+            text: nav.tip-text;
+        }
+
+        viewer := Viewer {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            open: root.viewer-open;
+            image: root.viewer-image;
+            title: root.viewer-title;
+            subtitle: root.viewer-subtitle;
+            details: root.viewer-details;
+            position: root.viewer-position;
+            error: root.viewer-error;
+            is-video: root.viewer-is-video;
+            duration: root.viewer-duration;
+            loading: root.viewer-loading;
+            has-prev: root.viewer-has-prev;
+            has-next: root.viewer-has-next;
+            favorite: root.viewer-favorite;
+            can-favorite: root.viewer-can-favorite;
+            toggle-favorite => { root.viewer-favorite-toggle(); }
+            set-background => { root.viewer-set-background(); }
+            set-lock-screen => { root.viewer-set-lock-screen(); }
+            close => {
+                root.viewer-close();
+                keys.focus();
+            }
+            step(d) => { root.viewer-step(d); }
+            reveal => { root.viewer-reveal(); }
+            delete-confirmed => {
+                root.viewer-delete();
+                keys.focus();
+            }
+            play => { root.viewer-play(); }
+        }
+
+        // The gallery's error bar is covered while a file is open.
+        if root.viewer-open && root.error-text != "" : Rectangle {
+            x: (root.width - self.width) / 2;
+            y: 72px;
+            width: min(root.width - 32px, 560px);
+            height: 40px;
+            border-radius: 6px;
+            background: Theme.warning-bg;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 4px;
+                spacing: 12px;
+                Text {
+                    text: root.error-text;
+                    color: Theme.text;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        width: 32px;
+                        height: 32px;
+                        glyph: "\u{E711}";
+                        glyph-size: 12px;
+                        label: "Dismiss";
+                        clicked => {
+                            root.dismiss-error();
+                            keys.focus();
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.remove-ask : ConfirmDialog {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            title: "Remove \u{201C}" + root.remove-name + "\u{201D}?";
+            body: "vcGALLERY will stop showing this folder. Your files stay where they are.";
+            confirm-text: "Remove";
+            confirmed => {
+                root.remove-ask = false;
+                root.remove-folder(root.remove-path);
+                keys.focus();
+            }
+            cancelled => {
+                root.remove-ask = false;
+                keys.focus();
+            }
+        }
+    }
+}

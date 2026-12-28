@@ -1,0 +1,326 @@
+// Settings page, laid out like Windows 11 Settings: section labels and cards.
+import { Button, ComboBox, Slider, ScrollView, AboutSlint } from "std-widgets.slint";
+import { Theme, Icon, IconButton } from "theme.slint";
+import { FolderEntry } from "nav.slint";
+
+component SectionLabel inherits Text {
+    font-size: 14px;
+    font-weight: 600;
+    color: Theme.text;
+    height: 40px;
+    vertical-alignment: bottom;
+}
+
+component Card inherits Rectangle {
+    in property <string> glyph;
+    in property <string> title;
+    in property <string> description;
+
+    min-height: 68px;
+    border-radius: 6px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.card-stroke;
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        Icon {
+            glyph: root.glyph;
+            font-size: 18px;
+            width: 20px;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                font-size: 14px;
+                color: Theme.text;
+            }
+
+            if root.description != "" : Text {
+                text: root.description;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    in-out property <int> sort-index;
+    // 0 square-tile grid, 1 mosaic (aspect-ratio rows).
+    in-out property <int> view-mode;
+    // 0 videos play in the app, 1 they open in the external default player.
+    in-out property <int> video-launch;
+    // 0 the viewer's wheel steps items, 1 it zooms.
+    in-out property <int> wheel-action;
+    in-out property <float> tile-size;
+    in property <[FolderEntry]> folders;
+    in property <string> version;
+    in property <bool> mock;
+    callback sort-selected(int);
+    callback view-mode-selected(int);
+    callback video-launch-selected(int);
+    callback wheel-action-selected(int);
+    callback tile-size-committed(float);
+    callback add-folder;
+    callback remove-folder(string, string);
+    callback rescan;
+    /// 0: not in "Open with", 1: in it.
+    in property <int> default-app-mode;
+    callback open-with-add;
+    callback open-with-remove;
+    callback choose-default-apps;
+
+    ScrollView {
+        VerticalLayout {
+            padding-left: 36px;
+            padding-right: 36px;
+            padding-top: 28px;
+            padding-bottom: 36px;
+            spacing: 4px;
+            alignment: start;
+
+            Text {
+                text: "Settings";
+                font-family: Theme.display-font;
+                font-size: 28px;
+                font-weight: 600;
+                color: Theme.text;
+            }
+
+            SectionLabel {
+                text: "Library";
+            }
+
+            Card {
+                glyph: "\u{E8B7}";
+                title: "Folders";
+                description: "vcGALLERY shows every photo and video in these folders and their subfolders.";
+                Button {
+                    text: "Add folder";
+                    clicked => { root.add-folder(); }
+                }
+            }
+
+            for folder in root.folders : Rectangle {
+                height: 52px;
+                border-radius: 6px;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.card-stroke;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 10px;
+                    spacing: 16px;
+                    Icon {
+                        glyph: "\u{E8B7}";
+                        font-size: 18px;
+                        width: 20px;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: folder.path;
+                            font-size: 13px;
+                            color: Theme.text;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: folder.count + " items";
+                            font-size: 12px;
+                            color: Theme.text-tertiary;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            glyph: "\u{E74D}";
+                            glyph-size: 14px;
+                            label: "Remove " + folder.name;
+                            clicked => { root.remove-folder(folder.path, folder.name); }
+                        }
+                    }
+                }
+            }
+
+            Card {
+                glyph: "\u{E72C}";
+                title: "Look for changes";
+                description: "vcGALLERY checks for new, changed and removed files every time it starts. Press F5 to check now.";
+                Button {
+                    text: "Rescan now";
+                    clicked => { root.rescan(); }
+                }
+            }
+
+            SectionLabel {
+                text: "Default app";
+            }
+
+            if root.default-app-mode == 0 : Card {
+                glyph: "\u{EB9F}";
+                title: "Open with vcGALLERY";
+                description: "Open photos and videos from File Explorer with vcGALLERY.";
+                Button {
+                    text: "Add to Open with";
+                    clicked => { root.open-with-add(); }
+                }
+            }
+
+            if root.default-app-mode == 1 : Card {
+                glyph: "\u{EB9F}";
+                title: "Open with vcGALLERY";
+                description: "vcGALLERY is in File Explorer's Open with menu. To make it the default, choose it in Windows Settings.";
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button {
+                        text: "Choose default apps";
+                        clicked => { root.choose-default-apps(); }
+                    }
+
+                    Button {
+                        text: "Remove from Open with";
+                        clicked => { root.open-with-remove(); }
+                    }
+                }
+            }
+
+            SectionLabel {
+                text: "Timeline";
+            }
+
+            Card {
+                glyph: "\u{E787}";
+                title: "Sort by";
+                description: "Which date places a photo on the timeline. Name lists files A to Z, grouped by their first letter.";
+                ComboBox {
+                    width: 180px;
+                    model: ["Date taken", "Date modified", "Name"];
+                    current-index <=> root.sort-index;
+                    selected => { root.sort-selected(self.current-index); }
+                }
+            }
+
+            Card {
+                glyph: "\u{E8A9}";
+                title: "Layout";
+                description: "Grid crops every photo into a square tile. Mosaic keeps each photo's shape and fills rows edge to edge.";
+                ComboBox {
+                    width: 180px;
+                    model: ["Grid", "Mosaic"];
+                    current-index <=> root.view-mode;
+                    selected => { root.view-mode-selected(self.current-index); }
+                }
+            }
+
+            Card {
+                glyph: "\u{E8A9}";
+                title: "Thumbnail size";
+                description: "You can also press + and \u{2212} in the gallery.";
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Icon {
+                        width: 16px;
+                        glyph: "\u{E71F}";
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                    }
+
+                    Slider {
+                        width: 180px;
+                        minimum: 96;
+                        maximum: 320;
+                        value <=> root.tile-size;
+                        released(v) => { root.tile-size-committed(v); }
+                    }
+
+                    Icon {
+                        width: 20px;
+                        glyph: "\u{E8A3}";
+                        font-size: 16px;
+                        color: Theme.text-secondary;
+                    }
+                }
+            }
+
+            SectionLabel {
+                text: "Viewer";
+            }
+
+            Card {
+                glyph: "\u{E714}";
+                title: "Video playback";
+                description: "Play videos inside vcGALLERY, or hand them to your system's default video player when you open one from the gallery. Slideshows and the player inside the viewer always play in the app.";
+                ComboBox {
+                    width: 180px;
+                    model: ["Play in the app", "Open in external player"];
+                    current-index <=> root.video-launch;
+                    selected => { root.video-launch-selected(self.current-index); }
+                }
+            }
+
+            Card {
+                glyph: "\u{E71E}";
+                title: "Mouse wheel";
+                description: "What the mouse wheel does while viewing a photo. Ctrl + wheel does the other action, and Shift + wheel pans while zoomed.";
+                ComboBox {
+                    width: 180px;
+                    model: ["Previous / next item", "Zoom in / out"];
+                    current-index <=> root.wheel-action;
+                    selected => { root.wheel-action-selected(self.current-index); }
+                }
+            }
+
+            SectionLabel {
+                text: "Help";
+            }
+
+            Card {
+                glyph: "\u{E765}";
+                title: "Keyboard shortcuts";
+                description: "Ctrl+1 / 2 / 3: All, Photos, Videos  \u{00B7}  Arrows: move  \u{00B7}  Enter: open  \u{00B7}  Esc: close  \u{00B7}  Delete: Recycle Bin  \u{00B7}  F5: rescan  \u{00B7}  + / \u{2212} or Ctrl+mouse wheel: thumbnail size";
+            }
+
+            SectionLabel {
+                text: "About";
+            }
+
+            Card {
+                glyph: "\u{E946}";
+                title: "vcGALLERY " + root.version + (root.mock ? "  (demo data)" : "");
+                description: "A vibe coded, simple and privacy focused alternative to the Windows Photos App. No account, no cloud, no telemetry. MIT licensed.";
+            }
+
+            Rectangle {
+                height: 72px;
+                border-radius: 6px;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.card-stroke;
+                AboutSlint {
+                    width: parent.width - 36px;
+                    height: parent.height - 8px;
+                }
+            }
+        }
+    }
+}
