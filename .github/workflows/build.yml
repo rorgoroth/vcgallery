@@ -44,7 +44,7 @@ jobs:
           "SETUP_EXE=$PWD\dist\vcGALLERY-v$version-setup.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Silent install, then check files and registration
+      - name: Silent install, then check files and that nothing is registered
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -57,12 +57,13 @@ jobs:
           Assert (Test-Path "$dir\vcgallery.exe") 'exe installed in LOCALAPPDATA\Programs\vcGALLERY'
           Assert (Test-Path "$dir\LICENSE") 'LICENSE installed'
           Assert (Test-Path "$dir\unins000.exe") 'uninstaller installed'
+          # vcGALLERY must not offer itself as a viewer for any file type.
           $reg = Get-ItemProperty 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
-          Assert ($reg.'vcGALLERY' -eq 'Software\vcGALLERY\Capabilities') 'RegisteredApplications value'
-          Assert (Test-Path 'HKCU:\Software\vcGALLERY\Capabilities\FileAssociations') 'Capabilities key'
-          $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\vcGALLERY.Photo\shell\open\command').'(default)'
-          Assert ($cmd -like "*$dir\vcgallery.exe*") "Photo open command points at the installed exe ($cmd)"
-          Assert (Test-Path 'HKCU:\Software\Classes\Applications\vcgallery.exe\shell\open\command') 'Open with application entry'
+          Assert ($null -eq $reg.'vcGALLERY') 'no Default apps registration'
+          Assert (-not (Test-Path 'HKCU:\Software\vcGALLERY')) 'no Capabilities key'
+          Assert (-not (Test-Path 'HKCU:\Software\Classes\vcGALLERY.Photo')) 'no Photo file type'
+          Assert (-not (Test-Path 'HKCU:\Software\Classes\vcGALLERY.Video')) 'no Video file type'
+          Assert (-not (Test-Path 'HKCU:\Software\Classes\Applications\vcgallery.exe')) 'no Open with entry'
           Assert (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${appId}_is1") 'uninstall entry'
           Assert (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\vcGALLERY.lnk") 'Start menu shortcut'
 
@@ -80,12 +81,6 @@ jobs:
           function Assert($cond, $msg) { if (-not $cond) { throw "ASSERT FAILED: $msg" } else { Write-Host "ok: $msg" } }
           Assert (-not (Test-Path "$dir\vcgallery.exe")) 'exe removed'
           Assert (-not (Test-Path "$dir\unins000.exe")) 'uninstaller removed'
-          $reg = Get-ItemProperty 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
-          Assert ($null -eq $reg.'vcGALLERY') 'RegisteredApplications value removed'
-          Assert (-not (Test-Path 'HKCU:\Software\vcGALLERY')) 'Capabilities key removed'
-          Assert (-not (Test-Path 'HKCU:\Software\Classes\vcGALLERY.Photo')) 'Photo ProgID removed'
-          Assert (-not (Test-Path 'HKCU:\Software\Classes\vcGALLERY.Video')) 'Video ProgID removed'
-          Assert (-not (Test-Path 'HKCU:\Software\Classes\Applications\vcgallery.exe')) 'Open with application entry removed'
           Assert (-not (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${appId}_is1")) 'uninstall entry removed'
           Assert (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\vcGALLERY.lnk")) 'Start menu shortcut removed'
 

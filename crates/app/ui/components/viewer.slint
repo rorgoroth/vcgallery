@@ -484,9 +484,6 @@ export component Viewer inherits Rectangle {
     callback toggle-favorite;
     // Open the file in the default app (secondary action for videos).
     callback play;
-    // Set the photo as the desktop wallpaper / the lock screen image.
-    callback set-background;
-    callback set-lock-screen;
     in property <bool> can-rotate;
     in property <bool> unsaved;
     callback rotate(int);
@@ -1379,32 +1376,6 @@ export component Viewer inherits Rectangle {
                             pressed-fill: #ffffff0a;
                             enabled: root.unsaved;
                             clicked => { root.save(); }
-                        }
-                    }
-
-                    // Photos only: set as desktop background / lock screen.
-                    if !root.is-video : VerticalLayout {
-                        alignment: center;
-                        // E8B9 = Picture, E7B5 = SetLockScreen.
-                        IconButton {
-                            glyph: "\u{E8B9}";
-                            foreground: white;
-                            hover-fill: #ffffff14;
-                            pressed-fill: #ffffff0a;
-                            label: "Set as desktop background";
-                            clicked => { root.set-background(); }
-                        }
-                    }
-
-                    if !root.is-video : VerticalLayout {
-                        alignment: center;
-                        IconButton {
-                            glyph: "\u{E7B5}";
-                            foreground: white;
-                            hover-fill: #ffffff14;
-                            pressed-fill: #ffffff0a;
-                            label: "Set as lock screen";
-                            clicked => { root.set-lock-screen(); }
                         }
                     }
 

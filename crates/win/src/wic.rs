@@ -19,11 +19,30 @@ use crate::Rgba;
 pub(crate) fn decode_image(path: &Path, max_w: u32, max_h: u32) -> Result<Rgba> {
     ensure_com();
     let factory = wic_factory().context("creating WIC factory")?;
+    if gallery_core::webp::is_webp(path) {
+        // A file that merely has the wrong extension falls through to WIC.
+        match decode_webp(&factory, path, max_w, max_h) {
+            Ok(img) => return Ok(img),
+            Err(e) => log::debug!("built-in WebP decoder: {e:#}"),
+        }
+    }
     let frame = open_frame(&factory, path)?;
     let orientation = frame_orientation(&frame).unwrap_or(1);
     let source: IWICBitmapSource = frame.cast()?;
     transform_to_rgba(&factory, &source, orientation, max_w, max_h)
         .with_context(|| format!("decoding {}", path.display()))
+}
+
+/// Decode with the built-in decoder, then let WIC scale and rotate (the
+/// scaler is part of Windows itself and needs no codec).
+fn decode_webp(factory: &IWICImagingFactory, path: &Path, max_w: u32, max_h: u32) -> Result<Rgba> {
+    let img = gallery_core::webp::decode(path)?;
+    let source: IWICBitmapSource = unsafe {
+        factory
+            .CreateBitmapFromMemory(img.width, img.height, &GUID_WICPixelFormat32bppRGBA, img.width * 4, &img.pixels)?
+            .cast()?
+    };
+    transform_to_rgba(factory, &source, img.orientation, max_w, max_h)
 }
 
 /// See [`crate::exif_orientation`].

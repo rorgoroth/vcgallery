@@ -6,6 +6,7 @@
 //! * [`library`]: background orchestration (cache -> scan -> diff -> metadata -> events).
 //! * [`opened`]: opening one file from the command line and listing its folder.
 //! * [`timeline`]: month grouping and row layout for the virtualised grid.
+//! * [`webp`]: built-in WebP decoding and metadata.
 //!
 //! Nothing in this crate calls Windows APIs; platform metadata comes in through
 //! the [`MetadataProvider`] trait so everything here is unit-testable.
@@ -17,6 +18,7 @@ pub mod opened;
 pub mod rotate;
 pub mod scan;
 pub mod timeline;
+pub mod webp;
 
 use std::path::{Path, PathBuf};
 

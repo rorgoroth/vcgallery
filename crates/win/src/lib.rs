@@ -21,7 +21,6 @@ use anyhow::Result;
 use gallery_core::{MediaKind, Metadata, MetadataProvider};
 
 mod com;
-mod openwith;
 mod player;
 mod power;
 mod props;
@@ -30,13 +29,9 @@ mod shell;
 mod style;
 mod thumb;
 mod wic;
-mod wallpaper;
 mod window;
 
 pub use com::{filetime_to_unix, is_cloud_placeholder};
-pub use openwith::{
-    open_default_apps_settings, open_with_registered, register_open_with, unregister_open_with,
-};
 pub use player::{PlayerEvent, VideoPlayer};
 #[doc(hidden)]
 pub use props::{read_metadata_with, StoreMode};
@@ -104,7 +99,23 @@ pub struct ShellMetadata;
 
 impl MetadataProvider for ShellMetadata {
     fn read(&self, path: &Path, kind: MediaKind) -> Metadata {
-        props::read_metadata_with(path, kind, StoreMode::DEFAULT)
+        let mut meta = props::read_metadata_with(path, kind, StoreMode::DEFAULT);
+        fill_webp_metadata(path, &mut meta);
+        meta
+    }
+}
+
+/// Without the Windows WebP codec the property system knows nothing about
+/// WebP files, so read what is missing from the file itself.
+fn fill_webp_metadata(path: &Path, meta: &mut Metadata) {
+    let complete = meta.width.is_some() && meta.height.is_some() && meta.taken.is_some();
+    if complete || !gallery_core::webp::is_webp(path) || is_cloud_placeholder(path) {
+        return;
+    }
+    if let Ok(info) = gallery_core::webp::info(path) {
+        meta.width = meta.width.or(Some(info.width));
+        meta.height = meta.height.or(Some(info.height));
+        meta.taken = meta.taken.or(info.taken);
     }
 }
 
@@ -117,18 +128,6 @@ pub fn default_media_folders() -> Vec<PathBuf> {
 /// Open with the default app (e.g. videos in Media Player).
 pub fn open_with_default(path: &Path) -> Result<()> {
     shell::open_with_default(path)
-}
-
-/// Set `path` as the desktop wallpaper on every monitor (`IDesktopWallpaper`).
-/// Only reads the file; never modifies it.
-pub fn set_desktop_wallpaper(path: &Path) -> Result<()> {
-    wallpaper::set_desktop_wallpaper(path)
-}
-
-/// Set `path` as the lock screen image (`Windows.System.UserProfile.LockScreen`).
-/// Blocking, but safe to call from any thread. Only reads the file.
-pub fn set_lock_screen(path: &Path) -> Result<()> {
-    wallpaper::set_lock_screen(path)
 }
 
 /// Keep the display (and so the PC) awake while `on`, for example during a

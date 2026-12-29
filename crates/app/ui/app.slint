@@ -83,8 +83,6 @@ export component AppWindow inherits Window {
     in property <float> scrub-pos;
     in property <string> scrub-label;
     in property <string> error-text;
-    /// Settings > Default app: 0 not registered, 1 registered.
-    in property <int> default-app-mode;
     out property <int> columns: gallery.columns;
     out property <length> grid-view-height: gallery.view-height;
 
@@ -131,9 +129,6 @@ export component AppWindow inherits Window {
     callback otd-open;
     callback otd-dismiss;
     callback dismiss-error;
-    callback open-with-add;
-    callback open-with-remove;
-    callback choose-default-apps;
 
     // Back arrow and Esc (the caption button is handled by the window itself).
     callback viewer-close;
@@ -143,8 +138,6 @@ export component AppWindow inherits Window {
     callback viewer-delete;
     callback viewer-play;
     callback viewer-favorite-toggle;
-    callback viewer-set-background;
-    callback viewer-set-lock-screen;
     in property <bool> viewer-can-rotate;
     /// The photo on screen has a rotation that is not saved yet.
     in property <bool> viewer-unsaved;
@@ -771,10 +764,6 @@ export component AppWindow inherits Window {
                                 add-folder => { root.add-folder(); }
                                 remove-folder(p, n) => { root.ask-remove(p, n); }
                                 rescan => { root.rescan(); }
-                                default-app-mode: root.default-app-mode;
-                                open-with-add => { root.open-with-add(); }
-                                open-with-remove => { root.open-with-remove(); }
-                                choose-default-apps => { root.choose-default-apps(); }
                             }
                         }
 
@@ -859,8 +848,6 @@ export component AppWindow inherits Window {
             unsaved: root.viewer-unsaved;
             rotate(turns) => { root.viewer-rotate(turns); }
             save => { root.viewer-save(); }
-            set-background => { root.viewer-set-background(); }
-            set-lock-screen => { root.viewer-set-lock-screen(); }
             close => {
                 root.viewer-close();
                 keys.focus();

@@ -21,18 +21,14 @@ Windows 11 split the Photos app in two. The old app became a bare viewer, and th
 - **Folder tree.** Scans your Pictures and Videos folders by default; add any other folder. Every subfolder shows up in the sidebar with its own count.
 - **Sorting.** Sort by date modified (the default), by date taken, or by file name (A to Z, grouped by the first letter). Adjustable tile size.
 - **Two layouts.** Mosaic (the default) keeps each photo's shape and fills rows edge to edge; Grid crops every photo into a square tile. Switch in the gallery toolbar or in Settings.
-- **Fast thumbnails.** Thumbnails come from the Windows shell thumbnail cache, the same one File Explorer uses. HEIC and RAW work when the matching Windows codecs are installed. iCloud and OneDrive online-only files show a cloud icon and are never downloaded in the background.
-- **Viewer.** Click a photo or video and it opens in the same window; the back arrow or Esc returns to the gallery. Keyboard navigation, zoom up to 800% at full resolution, drag to pan with a zoom navigator in the corner, open file location, delete to the Recycle Bin, rotate and save JPEG and PNG photos, and set a photo as the desktop background or the lock screen image.
+- **Fast thumbnails.** Thumbnails come from the Windows shell thumbnail cache, the same one File Explorer uses. WebP support is built in; HEIC and RAW work when the matching Windows codecs are installed. iCloud and OneDrive online-only files show a cloud icon and are never downloaded in the background.
+- **Viewer.** Click a photo or video and it opens in the same window; the back arrow or Esc returns to the gallery. Keyboard navigation, zoom up to 800% at full resolution, drag to pan with a zoom navigator in the corner, open file location, delete to the Recycle Bin, and rotate and save JPEG and PNG photos.
 - **In-app video playback.** Uses Media Foundation with hardware decoding. Seek bar, volume, playback speed, loop, shuffle, zoom and pan, full screen, and controls that hide automatically. Plays what Windows can play — and Settings > Viewer can hand videos to your system's default video player instead.
 - **Configurable mouse wheel.** The wheel can either step through items (the default) or zoom the photo in and out — Settings > Viewer > Mouse wheel. Ctrl + wheel does the other action either way.
 - **Looks like Windows 11.** Mica backdrop, dark and light themes.
 - **Instant start.** A SQLite index means the gallery opens immediately on later launches; a background rescan picks up changes.
 
-- **Open from File Explorer.** Double-click or right-click > Open with a photo or video and it opens straight in the viewer, with the arrow keys stepping through the other files in that folder. The back arrow or Esc shows the gallery on that folder.
-
-### Open photos from File Explorer
-
-The installer adds vcGALLERY to Open with and to Settings > Default apps. Windows does not let an app make itself the default, so pick it there, or choose "Always" in Open with. Open vcGALLERY > Settings > Default app to jump to that page.
+- **Standalone.** vcGALLERY is a gallery you open and browse in, not a replacement system image viewer: it does not add itself to "Open with" or Default apps. You can still pass it a file, `vcgallery.exe <photo or video>`, to open it in the viewer with the rest of its folder.
 
 ### Keyboard shortcuts
 
@@ -75,7 +71,7 @@ vcGALLERY has no account, makes no network requests, and sends no telemetry. The
 
 ## Install
 
-Download `vcGALLERY-vX.Y.Z-setup.exe` from the [latest release](https://github.com/rorgoroth/vcgallery/releases/latest) and run it. It installs for your account only (no admin prompt), adds vcGALLERY to the Start menu and to File Explorer's "Open with" list and Settings > Default apps, and can be removed from Settings > Apps. For a silent install use `/VERYSILENT`.
+Download `vcGALLERY-vX.Y.Z-setup.exe` from the [latest release](https://github.com/rorgoroth/vcgallery/releases/latest) and run it. It installs for your account only (no admin prompt), adds vcGALLERY to the Start menu, and can be removed from Settings > Apps. For a silent install use `/VERYSILENT`.
 
 Requires Windows 10 or 11, x64.
 

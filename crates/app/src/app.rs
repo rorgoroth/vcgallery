@@ -270,7 +270,6 @@ impl App {
         self.refresh_counts();
         self.update_status();
         self.update_view_header();
-        self.refresh_default_app();
         // Dev aid for screenshots: VCG_START_PAGE=settings|photos|videos.
         match std::env::var("VCG_START_PAGE").as_deref() {
             Ok("settings") => self.select_nav(NAV_SETTINGS),
@@ -680,35 +679,6 @@ impl App {
         if let Some(ui) = self.ui.upgrade() {
             ui.set_error_text(msg.into());
         }
-    }
-
-    /// Set the photo in the viewer as the desktop wallpaper (photos only).
-    pub fn viewer_set_background(&self) {
-        self.viewer_apply_to_windows(true);
-    }
-
-    /// Set the photo in the viewer as the lock screen image (photos only).
-    pub fn viewer_set_lock_screen(&self) {
-        self.viewer_apply_to_windows(false);
-    }
-
-    /// Wallpaper or lock screen, from the viewer's toolbar. Runs on a worker
-    /// thread; failures surface as the usual error toast.
-    fn viewer_apply_to_windows(&self, background: bool) {
-        let Some(item) = self.current_item() else { return };
-        if item.kind != MediaKind::Photo {
-            return; // videos are not wallpaper material
-        }
-        let platform = self.platform;
-        let name = util::file_name(&item.path);
-        let what = if background { "desktop background" } else { "lock screen" };
-        thread::spawn(move || {
-            let r = if background { platform.set_wallpaper(&item.path) } else { platform.set_lock_screen(&item.path) };
-            if let Err(e) = r {
-                let msg = format!("Couldn't set {name} as the {what}: {e:#}");
-                post(move |app| app.show_error(msg));
-            }
-        });
     }
 
     // -----------------------------------------------------------------------
@@ -1221,9 +1191,6 @@ pub fn wire(ui: &AppWindow) {
     ui.on_otd_open(|| with_app(|a| a.select_nav(NAV_ON_THIS_DAY)));
     ui.on_otd_dismiss(|| with_app(|a| a.dismiss_otd()));
     ui.on_dismiss_error(|| with_app(|a| a.dismiss_error()));
-    ui.on_open_with_add(|| with_app(|a| a.open_with_add()));
-    ui.on_open_with_remove(|| with_app(|a| a.open_with_remove()));
-    ui.on_choose_default_apps(|| with_app(|a| a.choose_default_apps()));
 
     ui.window().on_close_requested(|| {
         with_app(|a| a.main_closing());
@@ -1236,10 +1203,8 @@ pub fn wire(ui: &AppWindow) {
     ui.on_viewer_delete(|| with_app(|a| a.viewer_delete()));
     ui.on_viewer_play(|| with_app(|a| a.viewer_play()));
     ui.on_viewer_favorite_toggle(|| with_app(|a| a.viewer_favorite()));
-    ui.on_viewer_set_background(|| with_app(|a| a.viewer_set_background()));
     ui.on_viewer_rotate(|turns| with_app(|a| a.viewer_rotate(turns)));
     ui.on_viewer_save(|| with_app(|a| a.viewer_save()));
-    ui.on_viewer_set_lock_screen(|| with_app(|a| a.viewer_set_lock_screen()));
 
     crate::viewer::wire_zoom(ui);
     crate::slideshow::wire(ui);

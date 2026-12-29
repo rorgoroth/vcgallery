@@ -1,11 +1,7 @@
 ; Per-user installer for vcGALLERY. Build with Inno Setup 6:
-;   ISCC.exe /DVersion=1.0.1 packaging\installer\vcgallery.iss
+;   ISCC.exe /DVersion=1.0.2 packaging\installer\vcgallery.iss
 ; The release exe must already exist at target\release\vcgallery.exe.
 ; The output goes to dist\vcGALLERY-v<Version>-setup.exe.
-;
-; Open with / Default apps registration is not described here: the app does it
-; itself (vcgallery.exe --register-open-with), so there is one copy of
-; the registry layout, in crates/win/src/openwith.rs.
 
 #ifndef Version
   #define Version "0.0.0"
@@ -54,15 +50,11 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
+Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\vcGALLERY"; Filename: "{app}\vcgallery.exe"
 Name: "{autodesktop}\vcGALLERY"; Filename: "{app}\vcgallery.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\vcgallery.exe"; Parameters: "--register-open-with"; Flags: runhidden waituntilterminated; StatusMsg: "Adding vcGALLERY to Open with..."
 Filename: "{app}\vcgallery.exe"; Description: "Launch vcGALLERY"; Flags: nowait postinstall skipifsilent
-
-[UninstallRun]
-Filename: "{app}\vcgallery.exe"; Parameters: "--unregister-open-with"; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterOpenWith"

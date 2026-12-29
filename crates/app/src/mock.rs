@@ -469,18 +469,6 @@ pub fn pick_folder(existing: &[PathBuf]) -> Option<PathBuf> {
         .find(|p| !existing.iter().any(|e| e == p))
 }
 
-/// Mock "Open with" registration state (in memory only).
-static OPEN_WITH_REGISTERED: AtomicBool = AtomicBool::new(false);
-
-pub fn open_with_registered() -> bool {
-    OPEN_WITH_REGISTERED.load(Ordering::SeqCst)
-}
-
-pub fn set_open_with_registered(on: bool) {
-    log::info!("[mock] open-with registration: {on}");
-    OPEN_WITH_REGISTERED.store(on, Ordering::SeqCst);
-}
-
 pub fn log_action(what: &str, path: &Path) -> Result<()> {
     log::info!("[mock] {what}: {}", path.display());
     Ok(())

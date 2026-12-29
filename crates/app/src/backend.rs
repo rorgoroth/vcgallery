@@ -239,23 +239,6 @@ impl Platform {
         }
     }
 
-    /// Set an image as the desktop wallpaper on every monitor (blocking; call
-    /// from a worker thread).
-    pub fn set_wallpaper(self, path: &Path) -> Result<()> {
-        match self {
-            Platform::Real => gallery_win::set_desktop_wallpaper(path),
-            Platform::Mock => mock::log_action("set wallpaper", path),
-        }
-    }
-
-    /// Set an image as the lock screen (blocking; call from a worker thread).
-    pub fn set_lock_screen(self, path: &Path) -> Result<()> {
-        match self {
-            Platform::Real => gallery_win::set_lock_screen(path),
-            Platform::Mock => mock::log_action("set lock screen", path),
-        }
-    }
-
     /// Rotate a photo on disk. Returns its new size and modified time (`None`
     /// in mock mode, where there is no file).
     pub fn save_rotation(self, path: &Path, turns: u8) -> Result<Option<(u64, i64)>> {
@@ -270,37 +253,6 @@ impl Platform {
         match self {
             Platform::Real => Arc::new(gallery_win::ShellMetadata),
             Platform::Mock => Arc::new(NoMetadata),
-        }
-    }
-
-    pub fn open_with_registered(self, exe: &Path) -> bool {
-        match self {
-            Platform::Real => gallery_win::open_with_registered(exe),
-            Platform::Mock => mock::open_with_registered(),
-        }
-    }
-
-    pub fn register_open_with(self, exe: &Path) -> Result<()> {
-        match self {
-            Platform::Real => gallery_win::register_open_with(exe),
-            Platform::Mock => {
-                mock::set_open_with_registered(true);
-                Ok(())
-            }
-        }
-    }
-
-    pub fn unregister_open_with(self) {
-        match self {
-            Platform::Real => gallery_win::unregister_open_with(),
-            Platform::Mock => mock::set_open_with_registered(false),
-        }
-    }
-
-    pub fn open_default_apps_settings(self) -> Result<()> {
-        match self {
-            Platform::Real => gallery_win::open_default_apps_settings(),
-            Platform::Mock => mock::log_action("open Default apps settings", Path::new("")),
         }
     }
 
