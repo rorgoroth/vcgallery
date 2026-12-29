@@ -3,8 +3,8 @@
 1 ICON "../../assets/vcgallery.ico"
 
 1 VERSIONINFO
-FILEVERSION 1,0,3,0
-PRODUCTVERSION 1,0,3,0
+FILEVERSION 1,0,4,0
+PRODUCTVERSION 1,0,4,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -17,8 +17,8 @@ BEGIN
             VALUE "CompanyName", "Vibe Coded With Rust"
             VALUE "InternalName", "vcgallery"
             VALUE "OriginalFilename", "vcgallery.exe"
-            VALUE "FileVersion", "1.0.3"
-            VALUE "ProductVersion", "1.0.3"
+            VALUE "FileVersion", "1.0.4"
+            VALUE "ProductVersion", "1.0.4"
             VALUE "LegalCopyright", "MIT License"
         END
     END

@@ -57,7 +57,7 @@ jobs:
           Assert (Test-Path "$dir\vcgallery.exe") 'exe installed in LOCALAPPDATA\Programs\vcGALLERY'
           Assert (Test-Path "$dir\LICENSE") 'LICENSE installed'
           Assert (Test-Path "$dir\unins000.exe") 'uninstaller installed'
-          # vcGALLERY must not offer itself as a viewer for any file type.
+          # By default vcGALLERY must not offer itself as a viewer for any file type.
           $reg = Get-ItemProperty 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
           Assert ($null -eq $reg.'vcGALLERY') 'no Default apps registration'
           Assert (-not (Test-Path 'HKCU:\Software\vcGALLERY')) 'no Capabilities key'
@@ -66,6 +66,34 @@ jobs:
           Assert (-not (Test-Path 'HKCU:\Software\Classes\Applications\vcgallery.exe')) 'no Open with entry'
           Assert (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${appId}_is1") 'uninstall entry'
           Assert (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\vcGALLERY.lnk") 'Start menu shortcut'
+
+      - name: Reinstall with the image viewer option on, off, then on
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Assert($cond, $msg) { if (-not $cond) { throw "ASSERT FAILED: $msg" } else { Write-Host "ok: $msg" } }
+          function Install($tasks) {
+            $p = Start-Process $env:SETUP_EXE -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/MERGETASKS=$tasks","/LOG=$PWD\install.log" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Installer exit code $($p.ExitCode)" }
+          }
+          function Registered {
+            $reg = Get-ItemProperty 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
+            $jpg = Get-Item 'HKCU:\Software\Classes\.jpg\OpenWithProgids' -ErrorAction SilentlyContinue
+            @(
+              ($reg.'vcGALLERY' -eq 'Software\vcGALLERY\Capabilities'),
+              (Test-Path 'HKCU:\Software\vcGALLERY\Capabilities\FileAssociations'),
+              (Test-Path 'HKCU:\Software\Classes\vcGALLERY.Photo\shell\open\command'),
+              (Test-Path 'HKCU:\Software\Classes\Applications\vcgallery.exe'),
+              ($null -ne $jpg -and $jpg.Property -contains 'vcGALLERY.Photo')
+            )
+          }
+
+          Install 'viewer'
+          Assert ((Registered) -notcontains $false) 'registered when the option is on'
+          Install '!viewer'
+          Assert ((Registered) -notcontains $true) 'registration removed when the option is off'
+          # Left on, so the next step checks that uninstalling removes it.
+          Install 'viewer'
 
       - name: Silent uninstall, then check everything is gone
         shell: pwsh
@@ -81,6 +109,11 @@ jobs:
           function Assert($cond, $msg) { if (-not $cond) { throw "ASSERT FAILED: $msg" } else { Write-Host "ok: $msg" } }
           Assert (-not (Test-Path "$dir\vcgallery.exe")) 'exe removed'
           Assert (-not (Test-Path "$dir\unins000.exe")) 'uninstaller removed'
+          $reg = Get-ItemProperty 'HKCU:\Software\RegisteredApplications' -ErrorAction SilentlyContinue
+          Assert ($null -eq $reg.'vcGALLERY') 'RegisteredApplications value removed'
+          Assert (-not (Test-Path 'HKCU:\Software\vcGALLERY')) 'Capabilities key removed'
+          Assert (-not (Test-Path 'HKCU:\Software\Classes\vcGALLERY.Photo')) 'Photo file type removed'
+          Assert (-not (Test-Path 'HKCU:\Software\Classes\Applications\vcgallery.exe')) 'Open with entry removed'
           Assert (-not (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${appId}_is1")) 'uninstall entry removed'
           Assert (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\vcGALLERY.lnk")) 'Start menu shortcut removed'
 
