@@ -629,16 +629,12 @@ impl App {
         });
     }
 
-    /// The user confirmed the delete flyout.
+    /// Delete in the viewer (confirmed, if the setting asks for that).
     pub fn viewer_delete(&self) {
         let Some(item) = self.current_item() else { return };
         // The player holds the file open; let go of it before recycling.
         self.stop_video_of(item.id);
-        let platform = self.platform;
-        thread::spawn(move || {
-            let result = platform.recycle(&item.path).map_err(|e| format!("{e:#}"));
-            post(move |app| app.after_delete(item, result));
-        });
+        self.delete_items(vec![item]);
     }
 }
 

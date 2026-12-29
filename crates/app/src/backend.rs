@@ -23,6 +23,8 @@ pub type ThumbSink = Arc<dyn Fn(u64, Result<Rgba>) + Send + Sync>;
 /// Setting keys the app persists.
 pub mod keys {
     pub const SORT: &str = "sort";
+    /// "0": Delete goes straight to the Recycle Bin without asking.
+    pub const CONFIRM_DELETE: &str = "confirm_delete";
     pub const TILE_SIZE: &str = "tile_size";
     pub const NAV_COLLAPSED: &str = "nav_collapsed";
     /// Written by `LibraryHandle::set_roots` (newline-separated paths).
@@ -76,7 +78,7 @@ impl Backend {
         match gallery_core::index::Index::open(&db_path) {
             Ok(index) => {
                 for key in
-                    [keys::SORT, keys::TILE_SIZE, keys::NAV_COLLAPSED, keys::ROOTS, keys::VOLUME, keys::MUTED, keys::LOOP, keys::SHUFFLE, keys::OTD_DISMISSED, keys::SLIDE_INTERVAL, keys::SLIDE_SHUFFLE, keys::MAIN_WINDOW, keys::VIEW_MODE, keys::VIDEO_LAUNCH, keys::WHEEL_ACTION]
+                    [keys::SORT, keys::TILE_SIZE, keys::NAV_COLLAPSED, keys::ROOTS, keys::VOLUME, keys::MUTED, keys::LOOP, keys::SHUFFLE, keys::OTD_DISMISSED, keys::SLIDE_INTERVAL, keys::SLIDE_SHUFFLE, keys::MAIN_WINDOW, keys::VIEW_MODE, keys::VIDEO_LAUNCH, keys::WHEEL_ACTION, keys::CONFIRM_DELETE]
                 {
                     match index.get_setting(key) {
                         Ok(Some(v)) => {
@@ -123,10 +125,10 @@ impl Backend {
         }
     }
 
-    pub fn forget(&self, path: PathBuf) {
+    pub fn forget_many(&self, paths: Vec<PathBuf>) {
         match self {
-            Backend::Real { library, .. } => library.forget(path),
-            Backend::Mock { library, .. } => library.forget(path),
+            Backend::Real { library, .. } => library.forget_many(paths),
+            Backend::Mock { library, .. } => library.forget_many(paths),
         }
     }
 

@@ -1,5 +1,6 @@
 //! Platform-independent core of vcGALLERY.
 //!
+//! * [`selection`]: which items are ticked in the gallery.
 //! * [`scan`]: fast recursive listing of media files under a set of root folders.
 //! * [`folders`]: folder tree (with recursive counts) for the sidebar.
 //! * [`index`]: SQLite cache of everything we know about each file.
@@ -17,6 +18,7 @@ pub mod library;
 pub mod opened;
 pub mod rotate;
 pub mod scan;
+pub mod selection;
 pub mod timeline;
 pub mod webp;
 
@@ -77,6 +79,8 @@ pub struct MediaItem {
     pub modified: i64,
     /// File system created time.
     pub created: i64,
+    /// When the library first found the file (see [`library`]).
+    pub added: i64,
     /// Marked as a favorite (the heart). Kept across rescans.
     pub favorite: bool,
     pub meta: Metadata,
@@ -84,8 +88,10 @@ pub struct MediaItem {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKey {
-    /// Date taken, falling back to the earlier of created / modified.
+    /// When the file first appeared in the library, newest first.
     #[default]
+    Added,
+    /// Date taken, falling back to the earlier of created / modified.
     Taken,
     /// File modified time (asked for by users of the old Photos app).
     Modified,
@@ -118,6 +124,7 @@ impl MediaItem {
     /// ("On this day", the viewer subtitle) stay meaningful.
     pub fn sort_time(&self, key: SortKey) -> i64 {
         match key {
+            SortKey::Added => self.added,
             SortKey::Taken | SortKey::Name => self.meta.taken.unwrap_or(self.created.min(self.modified)),
             SortKey::Modified => self.modified,
         }

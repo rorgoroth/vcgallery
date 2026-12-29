@@ -14,6 +14,7 @@ export struct TileData {
     placeholder: color,
     is-video: bool,
     favorite: bool,
+    selected: bool,
     duration: string,
     // Mosaic layout: (x, width) as fractions of the row's inner width.
     // Both are zero in the grid layout, which places tiles by column.
@@ -37,16 +38,26 @@ export struct RowData {
 component TileView inherits Rectangle {
     in property <TileData> tile;
     in property <bool> focused;
-    callback activated(int);
+    // Something is ticked: every tile shows its checkbox.
+    in property <bool> selecting;
+    // (tile, Shift held, Ctrl held)
+    callback activated(int, bool, bool);
+    callback checked(int, bool);
     callback zoom-wheel(length);
+    property <bool> shift;
+    property <bool> ctrl;
 
     accessible-role: button;
-    accessible-label: (root.tile.is-video ? "Video, " + root.tile.duration : "Photo") + (root.tile.favorite ? ", favorite" : "");
-    accessible-action-default => { root.activated(root.tile.flat); }
+    accessible-label: (root.tile.is-video ? "Video, " + root.tile.duration : "Photo") + (root.tile.favorite ? ", favorite" : "") + (root.tile.selected ? ", selected" : "");
+    accessible-action-default => { root.activated(root.tile.flat, false, false); }
 
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.activated(root.tile.flat); }
+        clicked => { root.activated(root.tile.flat, root.shift, root.ctrl); }
+        pointer-event(e) => {
+            root.shift = e.modifiers.shift;
+            root.ctrl = e.modifiers.control;
+        }
         scroll-event(e) => {
             if e.modifiers.control {
                 root.zoom-wheel(e.delta-y);
@@ -139,6 +150,47 @@ component TileView inherits Rectangle {
         }
     }
 
+    if root.tile.selected : Rectangle {
+        border-radius: 4px;
+        border-width: 3px;
+        border-color: Theme.accent;
+    }
+
+    // Checkbox, top left: on hover, and on every tile while selecting.
+    check := Rectangle {
+        property <bool> shown: root.tile.selected || root.selecting || ta.has-hover || box.has-hover;
+        x: 6px;
+        y: 6px;
+        width: 22px;
+        height: 22px;
+        opacity: self.shown ? 1 : 0;
+        accessible-role: checkbox;
+        accessible-label: "Select";
+        accessible-checkable: true;
+        accessible-checked: root.tile.selected;
+        accessible-action-default => { root.checked(root.tile.flat, false); }
+        Rectangle {
+            border-radius: 4px;
+            background: root.tile.selected ? Theme.accent : #00000066;
+            border-width: 1px;
+            border-color: box.has-hover || root.tile.selected ? white : #ffffffb0;
+        }
+
+        // E73E = CheckMark
+        if root.tile.selected : Icon {
+            glyph: "\u{E73E}";
+            font-size: 12px;
+            color: white;
+        }
+
+        box := TouchArea {
+            property <bool> shift;
+            mouse-cursor: pointer;
+            pointer-event(e) => { self.shift = e.modifiers.shift; }
+            clicked => { root.checked(root.tile.flat, self.shift); }
+        }
+    }
+
     if root.focused : Rectangle {
         x: -3px;
         y: -3px;
@@ -166,6 +218,7 @@ export component Gallery inherits Rectangle {
     in property <bool> mosaic;
     in property <int> focused-flat: -1;
     in property <bool> show-focus;
+    in property <bool> selecting;
     in property <string> sticky-title;
     in property <string> sticky-subtitle;
     // Timeline scrubber (all computed in src/scrub.rs).
@@ -192,7 +245,8 @@ export component Gallery inherits Rectangle {
     callback columns-changed(int, length);
     // Ctrl + mouse wheel over the grid (vertical delta).
     callback zoom-wheel(length);
-    callback tile-activated(int);
+    callback tile-activated(int, bool, bool);
+    callback tile-checked(int, bool);
     callback top-row-changed(int);
 
     changed columns => {
@@ -291,7 +345,9 @@ export component Gallery inherits Rectangle {
                     height: root.tile-px;
                     tile: tile;
                     focused: root.show-focus && tile.flat == root.focused-flat;
-                    activated(f) => { root.tile-activated(f); }
+                    selecting: root.selecting;
+                    activated(f, shift, ctrl) => { root.tile-activated(f, shift, ctrl); }
+                    checked(f, shift) => { root.tile-checked(f, shift); }
                     zoom-wheel(d) => { root.zoom-wheel(d); }
                 }
             }

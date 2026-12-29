@@ -14,17 +14,18 @@ use crate::scan::FileEntry;
 use crate::{MediaItem, MediaKind, Metadata};
 
 /// Current schema version, stored in `PRAGMA user_version`.
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
-const SELECT_ALL: &str = "SELECT id, path, kind, size, modified, created, taken, width, height, duration_ms, favorite FROM media";
+const SELECT_ALL: &str = "SELECT id, path, kind, size, modified, created, taken, width, height, duration_ms, favorite, added FROM media";
 
-const UPSERT: &str = "INSERT INTO media (path, kind, size, modified, created, taken, width, height, duration_ms)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+// `added` is only written for new rows: a changed file keeps its place.
+const UPSERT: &str = "INSERT INTO media (path, kind, size, modified, created, taken, width, height, duration_ms, added)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
      ON CONFLICT(path) DO UPDATE SET
          kind = excluded.kind, size = excluded.size, modified = excluded.modified,
          created = excluded.created, taken = excluded.taken, width = excluded.width,
          height = excluded.height, duration_ms = excluded.duration_ms
-     RETURNING id, favorite";
+     RETURNING id, favorite, added";
 
 /// The on-disk index. Not `Sync`; owned by the library thread.
 pub struct Index {
@@ -115,6 +116,7 @@ impl Index {
                 modified: r.get(4)?,
                 created: r.get(5)?,
                 favorite: r.get::<_, i64>(10)? != 0,
+                added: r.get(11)?,
                 meta: Metadata {
                     taken: r.get(6)?,
                     width: r.get(7)?,
@@ -131,15 +133,25 @@ impl Index {
     }
 
     /// Insert or update by path, in one transaction. Returns the stored items
-    /// (with ids; an existing path keeps its id).
+    /// (with ids; an existing path keeps its id). New rows count as added when
+    /// the file was created.
     pub fn upsert(&mut self, entries: &[(FileEntry, Metadata)]) -> Result<Vec<MediaItem>> {
+        self.upsert_added(entries, |e| e.created)
+    }
+
+    /// [`Index::upsert`], choosing the "added" time of rows that are new.
+    pub fn upsert_added(
+        &mut self,
+        entries: &[(FileEntry, Metadata)],
+        added_of: impl Fn(&FileEntry) -> i64,
+    ) -> Result<Vec<MediaItem>> {
         let mut out = Vec::with_capacity(entries.len());
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare_cached(UPSERT)?;
             for (e, m) in entries {
                 let path = e.path.to_string_lossy();
-                let (id, favorite): (i64, i64) = stmt.query_row(
+                let (id, favorite, added): (i64, i64, i64) = stmt.query_row(
                     params![
                         path.as_ref(),
                         kind_to_sql(e.kind),
@@ -150,8 +162,9 @@ impl Index {
                         m.width,
                         m.height,
                         m.duration_ms.map(clamp_u64),
+                        added_of(e),
                     ],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )?;
                 out.push(MediaItem {
                     id,
@@ -160,6 +173,7 @@ impl Index {
                     size: e.size,
                     modified: e.modified,
                     created: e.created,
+                    added,
                     favorite: favorite != 0,
                     meta: *m,
                 });
@@ -291,7 +305,18 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
-    // Future migrations: `if version < 4 { ... PRAGMA user_version = 4; }`
+    if version < 4 {
+        // Version 4: "Recently added". Files already known count as added when
+        // they were created.
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE media ADD COLUMN added INTEGER NOT NULL DEFAULT 0;
+             UPDATE media SET added = created;
+             PRAGMA user_version = 4;
+             COMMIT;",
+        )?;
+    }
+    // Future migrations: `if version < 5 { ... PRAGMA user_version = 5; }`
     Ok(())
 }
 
@@ -333,6 +358,16 @@ fn clamp_u64(v: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn added_is_set_once() {
+        let mut ix = Index::open_in_memory().unwrap();
+        let new = [(entry("a.jpg", MediaKind::Photo, 1, 100), Metadata::default())];
+        assert_eq!(ix.upsert_added(&new, |_| 5_000).unwrap()[0].added, 5_000);
+        let changed = [(entry("a.jpg", MediaKind::Photo, 2, 200), Metadata::default())];
+        assert_eq!(ix.upsert_added(&changed, |_| 9_000).unwrap()[0].added, 5_000);
+        assert_eq!(ix.load_all().unwrap()[0].added, 5_000);
+    }
 
     fn entry(path: &str, kind: MediaKind, size: u64, modified: i64) -> FileEntry {
         FileEntry { path: PathBuf::from(path), kind, size, modified, created: modified - 10 }

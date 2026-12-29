@@ -106,6 +106,7 @@ fn generate(count: usize, roots: &[PathBuf], first_id: i64, seed: u64) -> Vec<Me
                 size: 500_000 + mix64(h ^ 3) % 9_000_000,
                 modified: if edited_later { t + edit_delay } else { t },
                 created: t,
+                added: t,
             favorite: false,
                 meta: Metadata {
                     taken: (!mix64(h ^ 0x77).is_multiple_of(10)).then_some(t),
@@ -226,9 +227,9 @@ impl MockLibrary {
         });
     }
 
-    pub fn forget(&self, path: PathBuf) {
+    pub fn forget_many(&self, paths: Vec<PathBuf>) {
         if let Ok(mut st) = self.state.lock() {
-            st.items.retain(|it| it.path != path);
+            st.items.retain(|it| !paths.contains(&it.path));
         }
         if let Some(items) = self.snapshot() {
             (self.sink)(LibraryEvent::Items(items));

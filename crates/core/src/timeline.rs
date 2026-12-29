@@ -104,6 +104,11 @@ pub fn group_by_month_in<Tz: TimeZone>(
         .collect();
     order.sort_unstable_by(|a, b| {
         b.0.cmp(&a.0)
+            // Files found by the same scan share an "added" time.
+            .then_with(|| match key {
+                SortKey::Added => items[b.1].created.cmp(&items[a.1].created),
+                _ => std::cmp::Ordering::Equal,
+            })
             .then_with(|| items[a.1].path.cmp(&items[b.1].path))
             .then_with(|| a.1.cmp(&b.1))
     });
@@ -372,6 +377,7 @@ mod tests {
             size: 1,
             modified,
             created: modified,
+            added: modified,
             favorite: false,
             meta: Metadata { taken, ..Metadata::default() },
         }

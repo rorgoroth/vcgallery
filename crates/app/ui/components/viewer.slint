@@ -489,7 +489,12 @@ export component Viewer inherits Rectangle {
     callback rotate(int);
     callback save;
 
+    in property <bool> confirm-delete: true;
     public function ask-delete() {
+        if !root.confirm-delete {
+            root.delete-confirmed();
+            return;
+        }
         confirm.show();
     }
 

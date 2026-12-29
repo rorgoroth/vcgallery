@@ -19,7 +19,8 @@ Windows 11 split the Photos app in two. The old app became a bare viewer, and th
 - **On this day.** Photos taken on today's date in earlier years (whatever the sort order), grouped by year, with a banner on the All view that you can hide until tomorrow.
 - **Timeline scrubber.** A strip of years down the right edge of the grid: click or drag it to jump to any month, with the month shown as you drag. It appears when the library is taller than a couple of screens.
 - **Folder tree.** Scans your Pictures and Videos folders by default; add any other folder. Every subfolder shows up in the sidebar with its own count.
-- **Sorting.** Sort by date modified (the default), by date taken, or by file name (A to Z, grouped by the first letter). Adjustable tile size.
+- **Sorting.** Sort by recently added (the default: when vcGALLERY first found the file), by date taken, by date modified, or by file name (A to Z, grouped by the first letter). Adjustable tile size.
+- **Select and delete.** Tick photos with the checkbox in their corner (Shift + click for a range) and press Delete to send them all to the Recycle Bin. Settings > Ask before deleting turns the confirmation off.
 - **Two layouts.** Mosaic (the default) keeps each photo's shape and fills rows edge to edge; Grid crops every photo into a square tile. Switch in the gallery toolbar or in Settings.
 - **Fast thumbnails.** Thumbnails come from the Windows shell thumbnail cache, the same one File Explorer uses. WebP support is built in; HEIC and RAW work when the matching Windows codecs are installed. iCloud and OneDrive online-only files show a cloud icon and are never downloaded in the background.
 - **Viewer.** Click a photo or video and it opens in the same window; the back arrow or Esc returns to the gallery. Keyboard navigation, zoom up to 800% at full resolution, drag to pan with a zoom navigator in the corner, open file location, delete to the Recycle Bin, and rotate and save JPEG and PNG photos.
@@ -39,6 +40,11 @@ Windows 11 split the Photos app in two. The old app became a bare viewer, and th
 | Anywhere | + / - | Larger / smaller tiles |
 | Gallery | Arrows, PgUp, PgDn, Home, End | Move selection |
 | Gallery | Enter or Space | Open |
+| Gallery | Shift + click or Shift + arrows | Select a range |
+| Gallery | Ctrl + click | Select / unselect one |
+| Gallery | Ctrl+A | Select all |
+| Gallery | Delete | Move the selection to the Recycle Bin |
+| Gallery | Esc | Clear the selection |
 | Gallery | H | Add / remove favorite (selected tile) |
 | Viewer | Left / Right (also PgUp, PgDn) | Previous / next item |
 | Viewer | Home / End | First / last item |

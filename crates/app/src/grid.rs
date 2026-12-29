@@ -156,6 +156,8 @@ pub struct GridState {
     pub row_section: Vec<usize>,
     pub id_to_flat: HashMap<i64, usize>,
     pub dark: bool,
+    /// Ids of the ticked tiles.
+    selected: HashSet<i64>,
     tile_models: HashMap<usize, Rc<VecModel<TileData>>>,
     tile_order: VecDeque<usize>,
 }
@@ -467,9 +469,35 @@ impl GridModel {
             placeholder: util::placeholder_color(item.id, dark),
             is_video: item.kind == MediaKind::Video,
             favorite: item.favorite,
+            selected: self.st.borrow().selected.contains(&item.id),
             duration: item.meta.duration_ms.map(util::duration).unwrap_or_default().into(),
             x_frac,
             w_frac,
+        }
+    }
+
+    /// Ids of every item in the view, in the order shown.
+    pub fn ids_in_order(&self) -> Vec<i64> {
+        let st = self.st.borrow();
+        st.flat.iter().filter_map(|&i| st.items.get(i)).map(|it| it.id).collect()
+    }
+
+    /// Tick these items' tiles and untick the rest, in place.
+    pub fn set_selection(&self, selected: &HashSet<i64>) {
+        let models: Vec<_> = {
+            let mut st = self.st.borrow_mut();
+            st.selected = selected.clone();
+            st.tile_models.values().cloned().collect()
+        };
+        for model in models {
+            for col in 0..model.row_count() {
+                let Some(mut tile) = model.row_data(col) else { continue };
+                let on = self.item_at(tile.flat as usize).is_some_and(|it| selected.contains(&it.id));
+                if tile.selected != on {
+                    tile.selected = on;
+                    model.set_row_data(col, tile);
+                }
+            }
         }
     }
 
@@ -701,6 +729,7 @@ mod tests {
             size: 0,
             modified: 0,
             created: 0,
+            added: 0,
             favorite: false,
             meta: Default::default(),
         }

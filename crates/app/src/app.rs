@@ -12,6 +12,7 @@ use std::thread;
 
 use gallery_core::folders::{self, FolderNode};
 use gallery_core::library::LibraryEvent;
+use gallery_core::selection::Selection;
 use gallery_core::timeline::{self, Section};
 use gallery_core::{Filter, MediaItem, MediaKind, SortKey};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
@@ -126,6 +127,14 @@ pub struct App {
     /// starts with the tree collapsed.
     expanded: RefCell<HashSet<PathBuf>>,
     sort: Cell<SortKey>,
+    /// Ticked items in the gallery.
+    selection: RefCell<Selection>,
+    /// Delete asks first (Settings).
+    confirm_delete: Cell<bool>,
+    /// What the delete confirmation is about.
+    pending_delete: RefCell<Vec<MediaItem>>,
+    /// Ids on their way to the Recycle Bin, so a repeated key press is ignored.
+    deleting: RefCell<HashSet<i64>>,
     columns: Cell<usize>,
     tile_px: Cell<f32>,
     top_row: Cell<usize>,
@@ -193,7 +202,11 @@ impl App {
             pending_scan: Cell::new(false),
             tree: RefCell::new(Vec::new()),
             expanded: RefCell::new(HashSet::new()),
-            sort: Cell::new(SortKey::Modified),
+            sort: Cell::new(SortKey::Added),
+            selection: RefCell::new(Selection::default()),
+            confirm_delete: Cell::new(true),
+            pending_delete: RefCell::new(Vec::new()),
+            deleting: RefCell::new(HashSet::new()),
             columns: Cell::new(1),
             tile_px: Cell::new(TILE_DEFAULT),
             top_row: Cell::new(0),
@@ -226,15 +239,20 @@ impl App {
         let s = &startup.settings;
         let sort = match s.get(keys::SORT).map(String::as_str) {
             Some("taken") => SortKey::Taken,
+            Some("modified") => SortKey::Modified,
             Some("name") => SortKey::Name,
-            _ => SortKey::Modified,
+            _ => SortKey::Added,
         };
         self.sort.set(sort);
         ui.set_sort_index(match sort {
-            SortKey::Modified => 1,
-            SortKey::Name => 2,
-            SortKey::Taken => 0,
+            SortKey::Added => 0,
+            SortKey::Taken => 1,
+            SortKey::Modified => 2,
+            SortKey::Name => 3,
         });
+        let confirm_delete = !matches!(s.get(keys::CONFIRM_DELETE).map(String::as_str), Some("0"));
+        self.confirm_delete.set(confirm_delete);
+        ui.set_confirm_delete(confirm_delete);
         let mosaic = !matches!(s.get(keys::VIEW_MODE).map(String::as_str), Some("grid"));
         self.mosaic.set(mosaic);
         self.grid.set_mosaic(mosaic);
@@ -570,6 +588,8 @@ impl App {
         self.grid.set_content(items, sections, &|s, c| self.backend.layout_rows(s, c));
         ui.invoke_reset_top();
         log::debug!("regrouped {} items in {:?}", self.grid.len(), started.elapsed());
+        self.selection.borrow_mut().retain_shown(&self.grid.ids_in_order());
+        self.selection_changed();
 
         self.update_view_header();
         let n = self.grid.len();
@@ -744,6 +764,7 @@ impl App {
                 self.opened.borrow_mut().clear();
             }
             *self.view.borrow_mut() = view;
+            self.selection.borrow_mut().clear();
             ui.set_show_focus(false);
             ui.set_focused_flat(-1);
             self.backend.clear_pending_thumbnails();
@@ -789,9 +810,10 @@ impl App {
 
     pub fn set_sort(&self, index: i32) {
         let sort = match index {
-            1 => SortKey::Modified,
-            2 => SortKey::Name,
-            _ => SortKey::Taken,
+            1 => SortKey::Taken,
+            2 => SortKey::Modified,
+            3 => SortKey::Name,
+            _ => SortKey::Added,
         };
         if sort == self.sort.get() {
             return;
@@ -801,6 +823,7 @@ impl App {
             SortKey::Modified => "modified",
             SortKey::Name => "name",
             SortKey::Taken => "taken",
+            SortKey::Added => "added",
         };
         self.backend.set_setting(keys::SORT, value);
         self.refresh_otd();
@@ -1006,7 +1029,7 @@ impl App {
         }
     }
 
-    pub fn grid_nav(&self, code: i32, page_rows: i32) {
+    pub fn grid_nav(&self, code: i32, page_rows: i32, extend: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
         let n = self.grid.len();
         if n == 0 {
@@ -1030,6 +1053,14 @@ impl App {
         log::debug!("grid nav {nav:?}: {current:?} -> {target}");
         ui.set_focused_flat(target as i32);
         ui.set_show_focus(true);
+        // Shift + arrows tick from where the selection started.
+        if extend {
+            if let Some(item) = self.grid.item_at(target) {
+                let from = current.and_then(|f| self.grid.item_at(f)).map(|it| it.id);
+                self.selection.borrow_mut().extend(&self.grid.ids_in_order(), item.id, from);
+                self.selection_changed();
+            }
+        }
         if let Some(row) = self.grid.row_of_flat(target) {
             let upward = matches!(nav, Nav::Up | Nav::PageUp | Nav::Home | Nav::Left);
             if upward && row > 0 && self.grid.is_header(row - 1) {
@@ -1040,11 +1071,114 @@ impl App {
         }
     }
 
-    pub fn tile_activated(&self, flat: i32) {
+    /// A tile was clicked. With Shift, Ctrl or a selection under way it ticks
+    /// instead of opening.
+    pub fn tile_activated(&self, flat: i32, shift: bool, ctrl: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
         ui.set_show_focus(false);
-        if let Ok(f) = usize::try_from(flat) {
+        let Ok(f) = usize::try_from(flat) else { return };
+        if shift || ctrl || !self.selection.borrow().is_empty() {
+            self.tile_checked(flat, shift);
+        } else {
             self.open_flat(f);
+        }
+    }
+
+    /// A tile's checkbox was clicked.
+    pub fn tile_checked(&self, flat: i32, shift: bool) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some(item) = usize::try_from(flat).ok().and_then(|f| self.grid.item_at(f)) else { return };
+        ui.set_show_focus(false);
+        if shift {
+            let focused = usize::try_from(ui.get_focused_flat()).ok().and_then(|f| self.grid.item_at(f)).map(|it| it.id);
+            self.selection.borrow_mut().extend(&self.grid.ids_in_order(), item.id, focused);
+        } else {
+            self.selection.borrow_mut().toggle(item.id);
+        }
+        ui.set_focused_flat(flat);
+        self.selection_changed();
+    }
+
+    pub fn select_all(&self) {
+        self.selection.borrow_mut().select_all(&self.grid.ids_in_order());
+        self.selection_changed();
+    }
+
+    pub fn clear_selection(&self) {
+        self.selection.borrow_mut().clear();
+        self.selection_changed();
+    }
+
+    /// Push the selection to the tiles and the selection bar.
+    fn selection_changed(&self) {
+        let selection = self.selection.borrow();
+        self.grid.set_selection(selection.ids());
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_selection_count(selection.len() as i32);
+        }
+    }
+
+    /// Delete in the gallery: the ticked items, or else the keyboard-focused one.
+    pub fn delete_selection(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let targets: Vec<MediaItem> = {
+            let selection = self.selection.borrow();
+            if selection.is_empty() {
+                let focused = usize::try_from(ui.get_focused_flat()).ok().filter(|_| ui.get_show_focus());
+                focused.and_then(|f| self.grid.item_at(f)).into_iter().collect()
+            } else {
+                (0..self.grid.len())
+                    .filter_map(|f| self.grid.item_at(f))
+                    .filter(|it| selection.contains(it.id))
+                    .collect()
+            }
+        };
+        if targets.is_empty() {
+            return;
+        }
+        if !self.confirm_delete.get() {
+            self.delete_items(targets);
+            return;
+        }
+        let title = match targets.as_slice() {
+            [one] => format!("Delete {}?", util::file_name(&one.path)),
+            many => format!("Delete {} items?", util::thousands(many.len())),
+        };
+        *self.pending_delete.borrow_mut() = targets;
+        ui.set_delete_title(title.into());
+        ui.set_delete_ask(true);
+    }
+
+    pub fn delete_confirmed(&self) {
+        let targets = std::mem::take(&mut *self.pending_delete.borrow_mut());
+        self.delete_items(targets);
+    }
+
+    /// Move files to the Recycle Bin on a worker thread.
+    pub(crate) fn delete_items(&self, mut items: Vec<MediaItem>) {
+        items.retain(|it| self.deleting.borrow_mut().insert(it.id));
+        if items.is_empty() {
+            return;
+        }
+        let platform = self.platform;
+        thread::spawn(move || {
+            let mut deleted = Vec::with_capacity(items.len());
+            let mut failed = Vec::new();
+            for item in items {
+                match platform.recycle(&item.path) {
+                    Ok(()) => deleted.push(item),
+                    Err(e) => failed.push((item, format!("{e:#}"))),
+                }
+            }
+            post(move |app| app.after_delete(deleted, failed));
+        });
+    }
+
+    pub fn set_confirm_delete(&self, on: bool) {
+        self.confirm_delete.set(on);
+        self.backend.set_setting(keys::CONFIRM_DELETE, if on { "1" } else { "0" });
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_confirm_delete(on);
         }
     }
 
@@ -1127,20 +1261,33 @@ impl App {
         }
     }
 
-    /// Recycle Bin move finished.
-    pub fn after_delete(&self, item: MediaItem, result: Result<(), String>) {
-        match result {
-            Ok(()) => {
-                self.backend.forget(item.path.clone());
-                // Remove it right away instead of waiting for the library.
-                let remaining: Vec<MediaItem> = self.all_items.borrow().iter().filter(|i| i.id != item.id).cloned().collect();
-                *self.all_items.borrow_mut() = Arc::new(remaining);
-                self.opened.borrow_mut().remove(item.id);
-                self.refresh_counts();
-                self.regroup(true);
-                self.update_status();
+    /// Recycle Bin moves finished.
+    fn after_delete(&self, deleted: Vec<MediaItem>, failed: Vec<(MediaItem, String)>) {
+        {
+            let mut deleting = self.deleting.borrow_mut();
+            for item in deleted.iter().chain(failed.iter().map(|(item, _)| item)) {
+                deleting.remove(&item.id);
             }
-            Err(e) => self.show_error(format!("Couldn't move {} to the Recycle Bin: {e}", util::file_name(&item.path))),
+        }
+        if !deleted.is_empty() {
+            self.backend.forget_many(deleted.iter().map(|it| it.path.clone()).collect());
+            // Remove them right away instead of waiting for the library.
+            let gone: HashSet<i64> = deleted.iter().map(|it| it.id).collect();
+            let remaining: Vec<MediaItem> = self.all_items.borrow().iter().filter(|i| !gone.contains(&i.id)).cloned().collect();
+            *self.all_items.borrow_mut() = Arc::new(remaining);
+            for item in &deleted {
+                self.opened.borrow_mut().remove(item.id);
+            }
+            self.refresh_counts();
+            self.regroup(true);
+            self.update_status();
+        }
+        if let Some((item, e)) = failed.first() {
+            let name = util::file_name(&item.path);
+            self.show_error(match failed.len() {
+                1 => format!("Couldn't move {name} to the Recycle Bin: {e}"),
+                n => format!("Couldn't move {n} files to the Recycle Bin, starting with {name}: {e}"),
+            });
         }
     }
 }
@@ -1180,8 +1327,14 @@ pub fn wire(ui: &AppWindow) {
     ui.on_tile_size_committed(|v| with_app(|a| a.commit_tile_size(v)));
     ui.on_columns_changed(|c, px| with_app(|a| a.columns_changed(c, px)));
     ui.on_rescan(|| with_app(|a| a.rescan()));
-    ui.on_tile_activated(|f| with_app(|a| a.tile_activated(f)));
-    ui.on_grid_nav(|code, page| with_app(|a| a.grid_nav(code, page)));
+    ui.on_tile_activated(|f, shift, ctrl| with_app(|a| a.tile_activated(f, shift, ctrl)));
+    ui.on_tile_checked(|f, shift| with_app(|a| a.tile_checked(f, shift)));
+    ui.on_select_all(|| with_app(|a| a.select_all()));
+    ui.on_clear_selection(|| with_app(|a| a.clear_selection()));
+    ui.on_delete_selection(|| with_app(|a| a.delete_selection()));
+    ui.on_delete_confirmed(|| with_app(|a| a.delete_confirmed()));
+    ui.on_confirm_delete_toggled(|on| with_app(|a| a.set_confirm_delete(on)));
+    ui.on_grid_nav(|code, page, extend| with_app(|a| a.grid_nav(code, page, extend)));
     ui.on_top_row_changed(|r| with_app(|a| a.top_row_changed(r)));
     ui.on_scrub_seek(|f| with_app(|a| a.scrub_seek(f)));
     ui.on_scrub_hover(|f| with_app(|a| a.scrub_hover(f)));

@@ -160,6 +160,7 @@ mod tests {
             size: 1,
             modified: 1,
             created: 1,
+            added: 1,
             favorite: false,
             meta: Metadata::default(),
         }

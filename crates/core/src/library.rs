@@ -67,6 +67,11 @@ impl LibraryConfig {
 /// (encoded with [`encode_roots`]).
 pub const ROOTS_SETTING: &str = "roots";
 
+/// Setting: the folders a scan has completed for (encoded like `roots`). A new
+/// file in one of them was added just now; files found by the first scan of a
+/// folder count as added when they were created.
+const SCANNED_SETTING: &str = "scanned_roots";
+
 /// Encode a list of folders for the `roots` setting (one path per line).
 pub fn encode_roots(roots: &[PathBuf]) -> String {
     roots
@@ -107,7 +112,7 @@ const PARTIAL_ITEMS_INTERVAL: Duration = Duration::from_secs(2);
 enum Command {
     Rescan,
     SetRoots(Vec<PathBuf>),
-    Forget(PathBuf),
+    Forget(Vec<PathBuf>),
     SetFavorite(PathBuf, bool),
     GetSetting(String, Sender<Option<String>>),
     SetSetting(String, String),
@@ -171,7 +176,12 @@ impl LibraryHandle {
 
     /// Forget a file the app just deleted, then send `Items`.
     pub fn forget(&self, path: PathBuf) {
-        self.send(Command::Forget(path));
+        self.send(Command::Forget(vec![path]));
+    }
+
+    /// [`LibraryHandle::forget`] for several files, with a single `Items` event.
+    pub fn forget_many(&self, paths: Vec<PathBuf>) {
+        self.send(Command::Forget(paths));
     }
 
     /// Mark or unmark a file as a favorite (fire and forget). No `Items` event
@@ -248,6 +258,10 @@ struct Worker {
     pass_abort: Arc<AtomicBool>,
     /// Paths forgotten during the running pass; never re-added by it.
     forgotten: HashSet<PathBuf>,
+    /// [`SCANNED_SETTING`] as it was when the running pass started.
+    scanned: Vec<PathBuf>,
+    /// When the running pass started (Unix seconds).
+    pass_time: i64,
 }
 
 impl Worker {
@@ -288,6 +302,8 @@ impl Worker {
             rescan_pending: config.scan_on_start,
             pass_abort: Arc::new(AtomicBool::new(false)),
             forgotten: HashSet::new(),
+            scanned: Vec::new(),
+            pass_time: 0,
         };
         for e in errors {
             worker.emit(LibraryEvent::Error(e));
@@ -376,13 +392,15 @@ impl Worker {
                     self.pass_abort.store(true, Ordering::SeqCst);
                 }
             }
-            Command::Forget(path) => {
-                if let Err(e) = self.index.remove_paths(std::slice::from_ref(&path)) {
-                    log::warn!("library: forget {}: {e:#}", path.display());
+            Command::Forget(paths) => {
+                if let Err(e) = self.index.remove_paths(&paths) {
+                    log::warn!("library: forget {} files: {e:#}", paths.len());
                 }
-                self.items.remove(&path);
-                if in_pass {
-                    self.forgotten.insert(path);
+                for path in paths {
+                    self.items.remove(&path);
+                    if in_pass {
+                        self.forgotten.insert(path);
+                    }
                 }
                 self.emit_items();
             }
@@ -436,6 +454,16 @@ impl Worker {
         let abort = Arc::new(AtomicBool::new(false));
         self.pass_abort = abort.clone();
         self.forgotten.clear();
+        self.scanned = match self.index.get_setting(SCANNED_SETTING) {
+            Ok(value) => value.map(|v| decode_roots(&v)).unwrap_or_default(),
+            Err(e) => {
+                log::warn!("library: reading scanned folders: {e:#}");
+                Vec::new()
+            }
+        };
+        self.pass_time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
         let cmd_rx = self.rx.clone();
         let t0 = Instant::now();
 
@@ -513,6 +541,14 @@ impl Worker {
             total,
             removed.len()
         );
+        // An unplugged drive drops out, so its files do not all count as new
+        // when it comes back.
+        let present: Vec<PathBuf> = self.roots.iter().filter(|r| r.is_dir()).cloned().collect();
+        if present != self.scanned {
+            if let Err(e) = self.index.set_setting(SCANNED_SETTING, &encode_roots(&present)) {
+                log::warn!("library: saving scanned folders: {e:#}");
+            }
+        }
         if self.dirty {
             self.emit_items();
         }
@@ -603,7 +639,15 @@ impl Worker {
         if buf.is_empty() {
             return;
         }
-        match self.index.upsert(buf) {
+        let (scanned, now) = (&self.scanned, self.pass_time);
+        let added = |e: &FileEntry| {
+            if scanned.iter().any(|root| e.path.starts_with(root)) {
+                now
+            } else {
+                e.created
+            }
+        };
+        match self.index.upsert_added(buf, added) {
             Ok(stored) => {
                 for it in stored {
                     self.items.insert(it.path.clone(), it);
@@ -687,6 +731,37 @@ mod tests {
             LibraryEvent::Items(i) => Some(i.clone()),
             _ => None,
         })
+    }
+
+    #[test]
+    fn files_found_after_the_first_scan_count_as_added_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("pics");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("old.jpg"), b"1").unwrap();
+        let db = dir.path().join("library.db");
+        let scan = || {
+            let h = Harness::start(&db, vec![root.clone()], Arc::new(NoMetadata));
+            last_items(&h.until_finished()).unwrap()
+        };
+        let first = scan();
+        assert_eq!(first[0].added, first[0].created);
+
+        std::thread::sleep(Duration::from_millis(1100));
+        // Looks old, as a photo copied from a camera would.
+        let late = root.join("late.jpg");
+        fs::write(&late, b"2").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&late)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000))
+            .unwrap();
+        let second = scan();
+        let get = |name: &str| second.iter().find(|i| i.path.ends_with(name)).unwrap();
+        assert_eq!(get("old.jpg").added, first[0].added);
+        assert!(get("late.jpg").added > get("old.jpg").added);
+        assert_eq!(get("late.jpg").modified, 1_000_000);
     }
 
     fn progress(events: &[LibraryEvent]) -> Vec<(usize, usize)> {

@@ -1,5 +1,5 @@
 // vcGALLERY main window.
-import { ComboBox, Slider, Spinner, Palette } from "std-widgets.slint";
+import { Button, ComboBox, Slider, Spinner, Palette } from "std-widgets.slint";
 import { Theme, Icon, IconButton, ToolbarButton } from "components/theme.slint";
 import { NavPane, FolderEntry } from "components/nav.slint";
 import { ConfirmDialog } from "components/dialogs.slint";
@@ -65,7 +65,11 @@ export component AppWindow inherits Window {
     in property <float> scan-progress: -1;
     // 0 first scan, 1 ready, 2 empty library, 3 starting
     in property <int> library-state: 3;
-    in-out property <int> sort-index: 1;
+    in-out property <int> sort-index: 0;
+    in-out property <bool> confirm-delete: true;
+    in property <int> selection-count;
+    in property <string> delete-title;
+    in-out property <bool> delete-ask;
     // 0 square-tile grid, 1 mosaic (aspect-ratio rows).
     in-out property <int> view-mode: 1;
     // 0 videos play in the app, 1 they open in the external default player.
@@ -116,9 +120,9 @@ export component AppWindow inherits Window {
     callback tile-size-committed(float);
     callback columns-changed(int, length);
     callback rescan;
-    callback tile-activated(int);
+    callback tile-activated(int, bool, bool);
     // 0 left, 1 right, 2 up, 3 down, 4 page up, 5 page down, 6 home, 7 end, 8 enter
-    callback grid-nav(int, int);
+    callback grid-nav(int, int, bool);
     callback top-row-changed(int);
     callback scrub-seek(float);
     callback scrub-hover(float);
@@ -136,6 +140,12 @@ export component AppWindow inherits Window {
     callback viewer-jump(bool);
     callback viewer-reveal;
     callback viewer-delete;
+    callback tile-checked(int, bool);
+    callback select-all;
+    callback clear-selection;
+    callback delete-selection;
+    callback delete-confirmed;
+    callback confirm-delete-toggled(bool);
     callback viewer-play;
     callback viewer-favorite-toggle;
     in property <bool> viewer-can-rotate;
@@ -340,28 +350,36 @@ export component AppWindow inherits Window {
             if root.library-state != 1 || root.view-empty {
                 return reject;
             }
-            if e.text == Key.LeftArrow {
-                root.grid-nav(0, gallery.page-rows);
+            if e.text == Key.Delete {
+                root.delete-selection();
+            } else if e.modifiers.control && (e.text == "a" || e.text == "A") {
+                root.select-all();
+            } else if e.text == Key.LeftArrow {
+                root.grid-nav(0, gallery.page-rows, e.modifiers.shift);
             } else if e.text == Key.RightArrow {
-                root.grid-nav(1, gallery.page-rows);
+                root.grid-nav(1, gallery.page-rows, e.modifiers.shift);
             } else if e.text == Key.UpArrow {
-                root.grid-nav(2, gallery.page-rows);
+                root.grid-nav(2, gallery.page-rows, e.modifiers.shift);
             } else if e.text == Key.DownArrow {
-                root.grid-nav(3, gallery.page-rows);
+                root.grid-nav(3, gallery.page-rows, e.modifiers.shift);
             } else if e.text == Key.PageUp {
-                root.grid-nav(4, gallery.page-rows);
+                root.grid-nav(4, gallery.page-rows, e.modifiers.shift);
             } else if e.text == Key.PageDown {
-                root.grid-nav(5, gallery.page-rows);
+                root.grid-nav(5, gallery.page-rows, e.modifiers.shift);
             } else if e.text == Key.Home {
-                root.grid-nav(6, gallery.page-rows);
+                root.grid-nav(6, gallery.page-rows, e.modifiers.shift);
             } else if e.text == Key.End {
-                root.grid-nav(7, gallery.page-rows);
+                root.grid-nav(7, gallery.page-rows, e.modifiers.shift);
             } else if e.text == Key.Return || e.text == Key.Space {
-                root.grid-nav(8, gallery.page-rows);
+                root.grid-nav(8, gallery.page-rows, e.modifiers.shift);
             } else if (e.text == "h" || e.text == "H") && !e.modifiers.control && !e.modifiers.alt {
                 root.toggle-favorite-focused();
             } else if e.text == Key.Escape {
-                root.show-focus = false;
+                if root.selection-count > 0 {
+                    root.clear-selection();
+                } else {
+                    root.show-focus = false;
+                }
             } else {
                 return reject;
             }
@@ -505,7 +523,7 @@ export component AppWindow inherits Window {
                                 alignment: center;
                                 ComboBox {
                                     width: root.width < 900px ? 136px : 160px;
-                                    model: ["Date taken", "Date modified", "Name"];
+                                    model: ["Recently added", "Date taken", "Date modified", "Name"];
                                     current-index <=> root.sort-index;
                                     enabled: root.library-state == 1;
                                     selected => {
@@ -722,9 +740,68 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 top-row-changed(r) => { root.top-row-changed(r); }
-                                tile-activated(f) => {
-                                    root.tile-activated(f);
+                                selecting: root.selection-count > 0;
+                                tile-activated(f, shift, ctrl) => {
+                                    root.tile-activated(f, shift, ctrl);
                                     keys.focus();
+                                }
+                                tile-checked(f, shift) => {
+                                    root.tile-checked(f, shift);
+                                    keys.focus();
+                                }
+                            }
+
+                            // Actions for the ticked items, floating over the grid.
+                            if !root.settings-open && root.selection-count > 0 : Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: parent.height - self.height - 16px;
+                                width: bar.preferred-width;
+                                height: 48px;
+                                border-radius: 8px;
+                                background: Theme.flyout;
+                                border-width: 1px;
+                                border-color: Theme.flyout-stroke;
+                                drop-shadow-blur: 16px;
+                                drop-shadow-offset-y: 4px;
+                                drop-shadow-color: #00000060;
+                                // Clicks on the bar don't reach the tiles under it.
+                                TouchArea { }
+
+                                bar := HorizontalLayout {
+                                    padding: 8px;
+                                    padding-left: 16px;
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.selection-count + " selected";
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Button {
+                                        text: "Select all";
+                                        clicked => {
+                                            root.select-all();
+                                            keys.focus();
+                                        }
+                                    }
+
+                                    Button {
+                                        text: "Delete";
+                                        primary: true;
+                                        clicked => {
+                                            keys.focus();
+                                            root.delete-selection();
+                                        }
+                                    }
+
+                                    Button {
+                                        text: "Cancel";
+                                        clicked => {
+                                            root.clear-selection();
+                                            keys.focus();
+                                        }
+                                    }
                                 }
                             }
 
@@ -749,6 +826,8 @@ export component AppWindow inherits Window {
 
                             if root.settings-open : SettingsPage {
                                 sort-index <=> root.sort-index;
+                                confirm-delete: root.confirm-delete;
+                                confirm-delete-toggled(on) => { root.confirm-delete-toggled(on); }
                                 view-mode <=> root.view-mode;
                                 video-launch <=> root.video-launch;
                                 wheel-action <=> root.wheel-action;
@@ -844,6 +923,7 @@ export component AppWindow inherits Window {
             favorite: root.viewer-favorite;
             can-favorite: root.viewer-can-favorite;
             toggle-favorite => { root.viewer-favorite-toggle(); }
+            confirm-delete: root.confirm-delete;
             can-rotate: root.viewer-can-rotate;
             unsaved: root.viewer-unsaved;
             rotate(turns) => { root.viewer-rotate(turns); }
@@ -895,6 +975,25 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+
+        if root.delete-ask : ConfirmDialog {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            title: root.delete-title;
+            body: "Deleted items go to the Recycle Bin.";
+            confirm-text: "Delete";
+            confirmed => {
+                root.delete-ask = false;
+                keys.focus();
+                root.delete-confirmed();
+            }
+            cancelled => {
+                root.delete-ask = false;
+                keys.focus();
             }
         }
 
