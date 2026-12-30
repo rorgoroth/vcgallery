@@ -251,6 +251,9 @@ struct Worker {
     pool: Option<rayon::ThreadPool>,
     /// Current library, by path.
     items: HashMap<PathBuf, MediaItem>,
+    /// Indexed files on a folder that is missing right now (an unplugged
+    /// drive): not shown, but kept so favorites and "added" survive.
+    offline: HashMap<PathBuf, MediaItem>,
     /// `items` changed since the last `Items` event.
     dirty: bool,
     rescan_pending: bool,
@@ -298,6 +301,7 @@ impl Worker {
             stop,
             pool,
             items: HashMap::new(),
+            offline: HashMap::new(),
             dirty: false,
             rescan_pending: config.scan_on_start,
             pass_abort: Arc::new(AtomicBool::new(false)),
@@ -352,7 +356,28 @@ impl Worker {
                 Vec::new()
             }
         };
-        self.items = loaded.into_iter().map(|it| (it.path.clone(), it)).collect();
+        // Folders that were missing last time stay hidden until a pass finds
+        // them. Decided without touching the disk, so the grid shows at once.
+        let scanned = self.scanned_roots();
+        let roots = &self.roots;
+        let under = |list: &[PathBuf], it: &MediaItem| list.iter().any(|r| it.path.starts_with(r));
+        let (offline, items) = loaded
+            .into_iter()
+            .map(|it| (it.path.clone(), it))
+            .partition(|(_, it)| scanned.as_ref().is_some_and(|s| under(roots, it) && !under(s, it)));
+        self.offline = offline;
+        self.items = items;
+    }
+
+    /// The folders that were there when the last pass finished, if one has.
+    fn scanned_roots(&self) -> Option<Vec<PathBuf>> {
+        match self.index.get_setting(SCANNED_SETTING) {
+            Ok(value) => value.map(|v| decode_roots(&v)),
+            Err(e) => {
+                log::warn!("library: reading scanned folders: {e:#}");
+                None
+            }
+        }
     }
 
     fn stopped(&self) -> bool {
@@ -398,6 +423,7 @@ impl Worker {
                 }
                 for path in paths {
                     self.items.remove(&path);
+                    self.offline.remove(&path);
                     if in_pass {
                         self.forgotten.insert(path);
                     }
@@ -454,13 +480,7 @@ impl Worker {
         let abort = Arc::new(AtomicBool::new(false));
         self.pass_abort = abort.clone();
         self.forgotten.clear();
-        self.scanned = match self.index.get_setting(SCANNED_SETTING) {
-            Ok(value) => value.map(|v| decode_roots(&v)).unwrap_or_default(),
-            Err(e) => {
-                log::warn!("library: reading scanned folders: {e:#}");
-                Vec::new()
-            }
-        };
+        self.scanned = self.scanned_roots().unwrap_or_default();
         self.pass_time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
@@ -471,15 +491,20 @@ impl Worker {
         let roots = self.roots.clone();
         let (list_tx, list_rx) = bounded(1);
         self.spawn(move || {
-            let files = catch_unwind(AssertUnwindSafe(|| scan_roots(&roots)));
-            if let Ok(files) = files {
-                let _ = list_tx.send(files);
+            let listed = catch_unwind(AssertUnwindSafe(|| {
+                let files = scan_roots(&roots);
+                // Checked after listing, so a drive pulled during it counts.
+                let (present, missing): (Vec<PathBuf>, Vec<PathBuf>) = roots.into_iter().partition(|r| r.is_dir());
+                (files, present, missing)
+            }));
+            if let Ok(listed) = listed {
+                let _ = list_tx.send(listed);
             }
         });
-        let listing = loop {
+        let (listing, present, missing) = loop {
             select! {
                 recv(list_rx) -> r => match r {
-                    Ok(files) => break files,
+                    Ok(listed) => break listed,
                     Err(_) => {
                         self.emit(LibraryEvent::Error("Scanning folders failed unexpectedly.".into()));
                         self.emit(LibraryEvent::ScanFinished);
@@ -503,6 +528,10 @@ impl Worker {
                 continue;
             }
             seen.insert(entry.path.clone());
+            if let Some(back) = self.offline.remove(&entry.path) {
+                self.items.insert(entry.path.clone(), back);
+                self.dirty = true;
+            }
             let unchanged = matches!(
                 self.items.get(&entry.path),
                 Some(it) if it.size == entry.size && it.modified == entry.modified && it.kind == entry.kind
@@ -511,18 +540,26 @@ impl Worker {
                 todo.push(entry);
             }
         }
-        let removed: Vec<PathBuf> = self.items.keys().filter(|p| !seen.contains(*p)).cloned().collect();
+        let unseen: Vec<PathBuf> = self.items.keys().filter(|p| !seen.contains(*p)).cloned().collect();
         drop(seen);
-        if !removed.is_empty() {
-            match self.index.remove_paths(&removed) {
-                Ok(()) => {
-                    for p in &removed {
-                        self.items.remove(p);
-                    }
-                    self.dirty = true;
-                }
-                Err(e) => self.emit(LibraryEvent::Error(format!("Could not update the library cache: {e:#}"))),
+        for path in unseen {
+            if let Some(item) = self.items.remove(&path) {
+                self.offline.insert(path, item);
+                self.dirty = true;
             }
+        }
+        // Forget what is really gone. Files on a missing folder are kept,
+        // unless a folder that is there covers them too.
+        let under = |list: &[PathBuf], path: &Path| list.iter().any(|r| path.starts_with(r));
+        let removed: Vec<PathBuf> =
+            self.offline.keys().filter(|p| !under(&missing, p) || under(&present, p)).cloned().collect();
+        match self.index.remove_paths(&removed) {
+            Ok(()) => {
+                for p in &removed {
+                    self.offline.remove(p);
+                }
+            }
+            Err(e) => self.emit(LibraryEvent::Error(format!("Could not update the library cache: {e:#}"))),
         }
 
         // 3. Read metadata for new / changed files, upserting in batches.
@@ -541,9 +578,8 @@ impl Worker {
             total,
             removed.len()
         );
-        // An unplugged drive drops out, so its files do not all count as new
-        // when it comes back.
-        let present: Vec<PathBuf> = self.roots.iter().filter(|r| r.is_dir()).cloned().collect();
+        // A missing folder is left out: files on it that were never indexed
+        // then do not count as new when it comes back.
         if present != self.scanned {
             if let Err(e) = self.index.set_setting(SCANNED_SETTING, &encode_roots(&present)) {
                 log::warn!("library: saving scanned folders: {e:#}");
@@ -1043,5 +1079,43 @@ mod tests {
         h.expect_items();
         assert_eq!(last_items(&h.until_finished()).unwrap().len(), 1);
         assert!(db.is_dir(), "never deletes what it cannot open");
+    }
+
+    #[test]
+    fn a_missing_folder_is_hidden_but_not_forgotten() {
+        let base = tempfile::tempdir().unwrap();
+        let (drive, away) = (base.path().join("drive"), base.path().join("away"));
+        fs::create_dir_all(&drive).unwrap();
+        touch(&drive.join("a.jpg"), 1);
+        touch(&drive.join("b.jpg"), 1);
+        let data = tempfile::tempdir().unwrap();
+        let db = data.path().join("library.db");
+        let start = || Harness::start(&db, vec![drive.clone()], Arc::new(NoMetadata));
+
+        let h = start();
+        let first = last_items(&h.until_finished()).unwrap();
+        assert_eq!(first.len(), 2);
+        let a = first.iter().find(|i| i.path.ends_with("a.jpg")).unwrap().clone();
+        h.handle().set_favorite(a.path.clone(), true);
+
+        fs::rename(&drive, &away).unwrap();
+        h.handle().rescan();
+        assert!(last_items(&h.until_finished()).unwrap().is_empty());
+        drop(h);
+
+        // Not shown from the cache either on the next launch.
+        let h = start();
+        assert!(h.expect_items().is_empty());
+        h.until_finished();
+
+        // b.jpg was deleted while the drive was elsewhere.
+        fs::remove_file(away.join("b.jpg")).unwrap();
+        fs::rename(&away, &drive).unwrap();
+        h.handle().rescan();
+        let back = last_items(&h.until_finished()).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!((back[0].id, back[0].added, back[0].favorite), (a.id, a.added, true));
+        drop(h);
+        assert_eq!(Index::open(&db).unwrap().load_all().unwrap().len(), 1);
     }
 }

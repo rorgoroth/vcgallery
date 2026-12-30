@@ -100,9 +100,19 @@ struct Queue {
     stop: bool,
 }
 
-/// One background thread that decodes viewer images. A new submission
-/// replaces whatever is still queued, so holding an arrow key never builds up
-/// a backlog.
+impl Queue {
+    /// Take out every waiting job, except a zoom request for `current`.
+    fn drain_stale(&mut self, current: i64) -> Vec<DecodeJob> {
+        let (keep, stale): (VecDeque<_>, VecDeque<_>) =
+            std::mem::take(&mut self.jobs).into_iter().partition(|j| j.detail && j.id == current);
+        self.jobs = keep;
+        stale.into()
+    }
+}
+
+/// One background thread that decodes viewer images. Moving to another item
+/// drops what is still waiting, so holding an arrow key never builds up a
+/// backlog.
 pub struct DecodeWorker {
     shared: Arc<(Mutex<Queue>, Condvar)>,
 }
@@ -164,12 +174,9 @@ impl DecodeWorker {
         }
     }
 
-    pub fn submit(&self, jobs: Vec<DecodeJob>) {
-        let (lock, cv) = &*self.shared;
-        if let Ok(mut q) = lock.lock() {
-            q.jobs = jobs.into();
-            cv.notify_one();
-        }
+    /// Drop the waiting jobs that are no longer wanted and return them.
+    pub fn drain_stale(&self, current: i64) -> Vec<DecodeJob> {
+        self.shared.0.lock().map(|mut q| q.drain_stale(current)).unwrap_or_default()
     }
 }
 
@@ -287,6 +294,17 @@ impl App {
         let mut jobs = Vec::new();
         {
             let mut v = self.viewer.borrow_mut();
+            // What has not started yet is queued again below if still wanted.
+            // (Left marked as on its way, it would never be decoded.)
+            if !append {
+                for job in self.decoder.drain_stale(item.id) {
+                    if !job.detail {
+                        v.inflight.remove(&job.id);
+                    } else if v.detail_asked == Some(job.id) {
+                        v.detail_asked = None;
+                    }
+                }
+            }
             for f in [Some(flat), flat.checked_add(1), flat.checked_sub(1), flat.checked_add(2)].into_iter().flatten() {
                 let Some(it) = (if f == flat { Some(item.clone()) } else { self.grid.item_at(f) }) else { continue };
                 if v.full.contains_key(&it.id) || v.inflight.contains(&it.id) {
@@ -295,18 +313,9 @@ impl App {
                 v.inflight.insert(it.id);
                 jobs.push(DecodeJob { id: it.id, path: it.path.clone(), video: it.kind == MediaKind::Video, detail: false, width: w, height: h });
             }
-            // Anything not queued anymore will not arrive; let it be re-queued later.
-            if !append {
-                let queued: HashSet<i64> = jobs.iter().map(|j| j.id).collect();
-                v.inflight.retain(|id| queued.contains(id) || *id == item.id);
-            }
         }
         if !jobs.is_empty() {
-            if append {
-                self.decoder.submit_append(jobs);
-            } else {
-                self.decoder.submit(jobs);
-            }
+            self.decoder.submit_append(jobs);
         }
     }
 
@@ -641,4 +650,18 @@ impl App {
 /// Hook the zoom's request for more detail up to the app.
 pub fn wire_zoom(ui: &AppWindow) {
     ui.global::<Zoom>().on_need_detail(|| with_app(|a| a.viewer_need_detail()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_jobs_are_all_handed_back_except_the_zoom_on_screen() {
+        let job = |id, detail| DecodeJob { id, path: PathBuf::new(), video: false, detail, width: 1, height: 1 };
+        let mut q = Queue { jobs: [job(1, true), job(2, false), job(3, true)].into(), stop: false };
+        let stale: Vec<i64> = q.drain_stale(1).iter().map(|j| j.id).collect();
+        assert_eq!(stale, [2, 3]);
+        assert_eq!(q.jobs.len(), 1);
+    }
 }
