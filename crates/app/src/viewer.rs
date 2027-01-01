@@ -1,6 +1,6 @@
 //! Full-window viewer: shows the thumbnail at once, swaps in a full-quality
-//! decode from a background worker, and preloads the neighbours. Videos play
-//! in place (see `video.rs`); their decoded frame is the poster.
+//! decode from a background worker, and preloads the neighbours. A video's
+//! decoded frame is shown as a still, with a button to play it externally.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use crate::app::{post, with_app, App};
 use crate::backend::Platform;
 use crate::util;
-use crate::{AppWindow, Zoom};
+use crate::{AppWindow, Screen, Zoom};
 
 /// Longest side of the full-resolution decode used when zooming (keeps one
 /// picture within what every GPU takes as a texture).
@@ -69,11 +69,6 @@ impl ViewerState {
                 self.full.remove(&old);
             }
         }
-    }
-
-    /// The full-size still of `id` (a video's poster frame), if decoded.
-    pub fn poster(&self, id: i64) -> Option<Image> {
-        self.full.get(&id).cloned()
     }
 
     fn clear(&mut self) {
@@ -220,9 +215,8 @@ impl App {
         ui.set_viewer_details(details(&item).into());
         ui.set_viewer_position(format!("{} of {}", util::thousands(flat + 1), util::thousands(n)).into());
         ui.set_viewer_is_video(video);
-        ui.set_viewer_duration(item.meta.duration_ms.map(util::duration).unwrap_or_default().into());
         ui.set_viewer_has_prev(flat > 0);
-        ui.set_viewer_has_next(flat + 1 < n || (video && self.shuffle_on()));
+        ui.set_viewer_has_next(flat + 1 < n);
         ui.set_viewer_error("".into());
         ui.set_viewer_favorite(item.favorite);
         ui.set_viewer_can_favorite(item.id > 0);
@@ -248,7 +242,7 @@ impl App {
             // Zoom starts at fit for every new item.
             let z = ui.global::<Zoom>();
             let (fw, fh) = turned_size(item.meta.width.zip(item.meta.height).unwrap_or((0, 0)), self.viewer.borrow().turns);
-            // A video reports its own size once it is loaded.
+            // A video shows a still frame at whatever size that is.
             z.set_full_w(if video { 0 } else { fw as i32 });
             z.set_full_h(if video { 0 } else { fh as i32 });
             if new_item {
@@ -273,13 +267,6 @@ impl App {
         ui.global::<Zoom>().set_dpi(ui.window().scale_factor());
 
         self.queue_decodes(flat, &item, false);
-
-        // Videos play in the viewer; stepping away drops the old player.
-        if video {
-            self.start_video(&item);
-        } else {
-            self.stop_video();
-        }
     }
 
     /// Queue the decodes for the item at `flat` and its likely next steps,
@@ -349,11 +336,6 @@ impl App {
         if !open {
             return;
         }
-        // Shuffle: Next on a video goes to a random other video.
-        if delta > 0 && self.shuffle_on() && self.grid.is_video_at(flat) {
-            self.shuffle_next();
-            return;
-        }
         let n = self.grid.len();
         let target = (flat as i64 + delta as i64).clamp(0, n.saturating_sub(1) as i64) as usize;
         if target != flat {
@@ -361,15 +343,19 @@ impl App {
         }
     }
 
-    /// Show or hide the Next arrow after shuffle was switched.
-    pub fn refresh_has_next(&self) {
-        let (open, flat) = {
-            let v = self.viewer.borrow();
-            (v.open, v.flat)
-        };
-        if let (true, Some(ui)) = (open, self.ui.upgrade()) {
-            ui.set_viewer_has_next(flat + 1 < self.grid.len() || (self.grid.is_video_at(flat) && self.shuffle_on()));
+    pub fn toggle_fullscreen(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let on = !ui.global::<Screen>().get_fullscreen();
+        self.set_fullscreen(on);
+    }
+
+    pub fn set_fullscreen(&self, on: bool) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.global::<Screen>().get_fullscreen() == on {
+            return;
         }
+        ui.window().set_fullscreen(on);
+        ui.global::<Screen>().set_fullscreen(on);
     }
 
     pub fn viewer_jump(&self, to_end: bool) {
@@ -379,12 +365,11 @@ impl App {
         }
     }
 
-    /// Close the viewer: stop playback, free the full-size images and
+    /// Close the viewer: free the full-size images and
     /// put the keyboard on the gallery, on the tile of the last item viewed.
     /// Safe to call when the viewer is already closed.
     pub fn close_viewer(&self) {
         self.slide_end();
-        self.stop_video();
         self.set_fullscreen(false);
         let flat = {
             let mut v = self.viewer.borrow_mut();
@@ -446,9 +431,8 @@ impl App {
             Ok(buffer) => {
                 let img = Image::from_rgba8(buffer);
                 self.viewer.borrow_mut().remember(id, img.clone());
-                // A video's poster never replaces live frames.
                 let has_detail = self.viewer.borrow().detail.as_ref().is_some_and(|(d, _)| *d == id);
-                if current && !has_detail && !self.video_showing_frames(id) {
+                if current && !has_detail {
                     let turns = self.viewer.borrow().turns;
                     ui.set_viewer_image(turned(img, turns));
                     ui.set_viewer_loading(false);
@@ -470,7 +454,6 @@ impl App {
     pub fn viewer_need_detail(&self) {
         let Some(item) = self.current_item() else { return };
         if item.kind == MediaKind::Video {
-            self.video_need_detail();
             return;
         }
         let (fw, fh) = {
@@ -614,10 +597,9 @@ impl App {
         }
     }
 
-    /// "Open with default app" (also the fallback when in-app playback fails).
+    /// Play the video on screen in the system's default player.
     pub fn viewer_play(&self) {
         let Some(item) = self.current_item() else { return };
-        self.video_pause();
         let platform = self.platform;
         thread::spawn(move || {
             if let Err(e) = platform.open_with_default(&item.path) {
@@ -641,14 +623,13 @@ impl App {
     /// Delete in the viewer (confirmed, if the setting asks for that).
     pub fn viewer_delete(&self) {
         let Some(item) = self.current_item() else { return };
-        // The player holds the file open; let go of it before recycling.
-        self.stop_video_of(item.id);
         self.delete_items(vec![item]);
     }
 }
 
-/// Hook the zoom's request for more detail up to the app.
-pub fn wire_zoom(ui: &AppWindow) {
+/// Hook the zoom's request for more detail and full screen up to the app.
+pub fn wire_viewer(ui: &AppWindow) {
+    ui.global::<Screen>().on_toggle_fullscreen(|| with_app(|a| a.toggle_fullscreen()));
     ui.global::<Zoom>().on_need_detail(|| with_app(|a| a.viewer_need_detail()));
 }
 

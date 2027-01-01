@@ -3,9 +3,8 @@
 //!
 //! Between two items the picture fades through black (the next one is decoded
 //! ahead of time, and the fade-in waits until it is on screen, so there is no
-//! flash and no spinner). Photos stay for the chosen interval; a video plays
-//! to its end and then the slideshow moves on, whatever the shuffle and
-//! repeat settings of the video controls say.
+//! flash and no spinner). Only photos are shown, each for the chosen
+//! interval; videos are left out.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -15,7 +14,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::app::{with_app, App};
 use crate::backend::keys;
-use crate::{Slide, Video};
+use crate::{Screen, Slide};
 
 /// Seconds a photo stays, as offered in the control bar.
 pub const INTERVALS: [u32; 4] = [3, 5, 10, 20];
@@ -26,8 +25,6 @@ const FADE_OUT: Duration = Duration::from_millis(230);
 const READY_POLL: Duration = Duration::from_millis(40);
 /// Longest wait for the next picture before showing it anyway.
 const READY_MAX: Duration = Duration::from_millis(2500);
-/// A video that can't play is skipped after this long.
-const SKIP_FAILED: Duration = Duration::from_millis(2000);
 
 /// The interval to use for a saved or requested value: one of [`INTERVALS`].
 pub fn normalize_interval(secs: i64) -> u32 {
@@ -68,6 +65,15 @@ pub fn build_order(n: usize, current: usize, shuffle: bool, seed: u64) -> (Vec<u
     (order, 0)
 }
 
+/// [`build_order`] over just the `photos` (ascending flat positions),
+/// starting at `current` or the first photo after it.
+pub fn deal(photos: &[usize], current: usize, shuffle: bool, seed: u64) -> (Vec<usize>, usize) {
+    let at = photos.partition_point(|&f| f < current);
+    let at = if at == photos.len() { 0 } else { at };
+    let (order, pos) = build_order(photos.len(), at, shuffle, seed);
+    (order.into_iter().map(|i| photos[i]).collect(), pos)
+}
+
 /// `pos` moved by `delta`, wrapping around the `len` items.
 pub fn wrap_step(pos: usize, len: usize, delta: i32) -> usize {
     if len == 0 {
@@ -86,6 +92,8 @@ pub struct SlideCtl {
     /// Full screen was already on when the slideshow started.
     prev_fullscreen: Cell<bool>,
     order: RefCell<Vec<usize>>,
+    /// Size of the view the order was dealt from.
+    view_len: Cell<usize>,
     pos: Cell<usize>,
     /// A swap is under way (fade out, switch, fade in).
     busy: Cell<bool>,
@@ -107,6 +115,7 @@ impl Default for SlideCtl {
             from_gallery: Cell::new(false),
             prev_fullscreen: Cell::new(false),
             order: RefCell::new(Vec::new()),
+            view_len: Cell::new(0),
             pos: Cell::new(0),
             busy: Cell::new(false),
             pending: Cell::new(None),
@@ -147,6 +156,21 @@ impl App {
         }
     }
 
+    /// Make a new order from the photos of the view, starting at `current`.
+    /// Returns the position to show, or `None` when there are no photos.
+    fn slide_deal(&self, current: usize) -> Option<usize> {
+        let n = self.grid.len();
+        let photos: Vec<usize> = (0..n).filter(|&f| !self.grid.is_video_at(f)).collect();
+        if photos.is_empty() {
+            return None;
+        }
+        let (order, pos) = deal(&photos, current, self.slide.shuffle.get(), self.slide_seed());
+        *self.slide.order.borrow_mut() = order;
+        self.slide.view_len.set(n);
+        self.slide.pos.set(pos);
+        Some(pos)
+    }
+
     /// Start the slideshow: from the item in the viewer, or from the first
     /// item of the gallery view.
     pub fn slide_start(&self, from_viewer: bool) {
@@ -156,17 +180,18 @@ impl App {
             return;
         }
         let from_viewer = from_viewer && self.viewer_is_open();
-        let start = if from_viewer { self.viewer.borrow().flat.min(n - 1) } else { 0 };
+        let start = if from_viewer { self.viewer.borrow().flat } else { 0 };
+        let Some(pos) = self.slide_deal(start) else {
+            self.show_error("There are no photos here for a slideshow.".into());
+            return;
+        };
         let s = &self.slide;
         s.active.set(true);
         s.paused.set(false);
         s.busy.set(false);
         s.pending.set(None);
         s.from_gallery.set(!from_viewer);
-        s.prev_fullscreen.set(ui.global::<Video>().get_fullscreen());
-        let (order, pos) = build_order(n, start, s.shuffle.get(), self.slide_seed());
-        *s.order.borrow_mut() = order;
-        s.pos.set(pos);
+        s.prev_fullscreen.set(ui.global::<Screen>().get_fullscreen());
         self.platform.keep_awake(true);
         // Dev aid for screenshots (window captures of a full-screen window are stale).
         if std::env::var_os("VCG_SLIDE_WINDOWED").is_none() {
@@ -213,8 +238,6 @@ impl App {
             g.set_paused(false);
             g.set_veil(false);
         }
-        // The video keeps the repeat setting the user chose.
-        self.video_apply_loop();
     }
 
     /// The app is closing.
@@ -232,14 +255,18 @@ impl App {
             return;
         }
         // The view changed under the slideshow (a rescan): start the order anew.
-        if self.slide.order.borrow().len() != n {
+        let stale = self.slide.view_len.get() != n
+            || self.slide.order.borrow().get(pos).is_none_or(|&f| self.grid.is_video_at(f));
+        let pos = if stale {
             let current = self.viewer.borrow().flat;
-            let (order, p) = build_order(n, current, self.slide.shuffle.get(), self.slide_seed());
-            *self.slide.order.borrow_mut() = order;
-            self.slide.pos.set(p);
-            return self.slide_show_pos(p);
-        }
-        let pos = pos.min(n - 1);
+            let Some(pos) = self.slide_deal(current) else {
+                self.slide_stop();
+                return;
+            };
+            pos
+        } else {
+            pos
+        };
         self.slide.pos.set(pos);
         let flat = self.slide.order.borrow()[pos];
         self.show_viewer_at(flat);
@@ -257,13 +284,9 @@ impl App {
         self.preload_flat(next);
     }
 
-    /// Start the countdown for a photo; a video moves on when it ends.
+    /// Start the countdown for the photo on screen.
     fn slide_arm(&self) {
         let s = &self.slide;
-        let flat = self.viewer.borrow().flat;
-        if self.grid.is_video_at(flat) {
-            return;
-        }
         s.advance_timer.stop();
         if s.paused.get() || !s.active.get() {
             return;
@@ -296,8 +319,8 @@ impl App {
         if !s.active.get() {
             return;
         }
-        let n = self.grid.len();
-        let next = wrap_step(s.pos.get(), n.max(1), delta);
+        let len = s.order.borrow().len();
+        let next = wrap_step(s.pos.get(), len, delta);
         self.slide_show_pos(next);
         let since = Instant::now();
         s.ready_timer.start(TimerMode::Repeated, READY_POLL, move || {
@@ -335,14 +358,8 @@ impl App {
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<Slide>().set_paused(paused);
         }
-        let video = self.grid.is_video_at(self.viewer.borrow().flat);
         if paused {
             s.advance_timer.stop();
-            if video {
-                self.video_pause();
-            }
-        } else if video {
-            self.video_resume();
         } else {
             self.slide_arm();
         }
@@ -370,27 +387,10 @@ impl App {
         if self.slide.active.get() {
             // Keep the picture on screen and re-deal what follows it.
             let current = self.viewer.borrow().flat;
-            let (order, pos) = build_order(self.grid.len(), current, on, self.slide_seed());
-            *self.slide.order.borrow_mut() = order;
-            self.slide.pos.set(pos);
-            self.slide_preload();
+            if self.slide_deal(current).is_some() {
+                self.slide_preload();
+            }
         }
-    }
-
-    /// The video on screen reached its end.
-    pub fn slide_video_ended(&self) {
-        if self.slide.active.get() && !self.slide.paused.get() {
-            self.slide_advance(1);
-        }
-    }
-
-    /// The video on screen can't be played: skip it after a moment.
-    pub fn slide_video_failed(&self) {
-        let s = &self.slide;
-        if !s.active.get() || s.paused.get() {
-            return;
-        }
-        s.advance_timer.start(TimerMode::SingleShot, SKIP_FAILED, || with_app(|a| a.slide_advance(1)));
     }
 }
 
@@ -445,6 +445,18 @@ mod tests {
         assert_eq!(sorted, vec![0, 1, 2, 3, 4, 5]);
         assert_eq!(build_order(0, 0, true, 1), (vec![], 0));
         assert_eq!(build_order(1, 5, true, 1), (vec![0], 0));
+    }
+
+    #[test]
+    fn only_the_listed_photos_are_dealt() {
+        let photos = [0, 2, 5];
+        assert_eq!(deal(&photos, 2, false, 1), (vec![0, 2, 5], 1));
+        // From a video: the next photo, or the first when none follows.
+        assert_eq!(deal(&photos, 3, false, 1), (vec![0, 2, 5], 2));
+        assert_eq!(deal(&photos, 9, false, 1), (vec![0, 2, 5], 0));
+        let (order, pos) = deal(&photos, 5, true, 7);
+        assert_eq!((order[0], pos), (5, 0));
+        assert_eq!(order.len(), 3);
     }
 
     #[test]

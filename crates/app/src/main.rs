@@ -6,8 +6,7 @@
 //! Run with `--mock` (or `VCG_MOCK=1`) to use generated data instead of the
 //! real library. Other switches: `--dark` / `--light`, `VCG_MOCK_COUNT=50000`,
 //! `VCG_MICA=0` (solid background), `VCG_DB=path\to\library.db`.
-//! Dev aids: `VCG_START_PAGE=settings|photos|videos`, `VCG_OPEN_VIDEO=1`
-//! (open the first video in the viewer), `VCG_MOCK_VIDEO_ERROR=1`,
+//! Dev aids: `VCG_START_PAGE=settings|photos|videos`,
 //! `VCG_TODAY=YYYY-MM-DD` (pretend it is that day, to try "On this day"),
 //! `VCG_SLIDE_WINDOWED=1` (slideshow without full screen, for screenshots).
 //!
@@ -21,12 +20,10 @@ mod backend;
 mod grid;
 mod main_window;
 mod mock;
-mod mock_player;
 mod opened;
 mod scrub;
 mod slideshow;
 mod util;
-mod video;
 mod viewer;
 
 use std::path::PathBuf;

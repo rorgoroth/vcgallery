@@ -6,10 +6,10 @@ import { ConfirmDialog } from "components/dialogs.slint";
 import { TipBubble } from "components/tip.slint";
 import { Gallery, RowData, ScrubTick, TileData } from "components/grid.slint";
 import { FirstScanState, EmptyState } from "components/states.slint";
-import { Viewer, Video, Zoom, Slide } from "components/viewer.slint";
+import { Viewer, Screen, Zoom, Slide } from "components/viewer.slint";
 import { SettingsPage } from "components/settings.slint";
 
-export { Theme, FolderEntry, RowData, TileData, Video, Zoom, Slide }
+export { Theme, FolderEntry, RowData, TileData, Screen, Zoom, Slide }
 
 export component AppWindow inherits Window {
     title: root.viewer-open && root.viewer-title != "" ? root.viewer-title + " \u{2014} vcGALLERY" : "vcGALLERY";
@@ -72,8 +72,6 @@ export component AppWindow inherits Window {
     in-out property <bool> delete-ask;
     // 0 square-tile grid, 1 mosaic (aspect-ratio rows).
     in-out property <int> view-mode: 1;
-    // 0 videos play in the app, 1 they open in the external default player.
-    in-out property <int> video-launch: 0;
     // 0 viewer wheel steps items, 1 it zooms.
     in-out property <int> wheel-action: 0;
     in-out property <float> tile-size: 184;
@@ -99,7 +97,6 @@ export component AppWindow inherits Window {
     in property <string> viewer-position;
     in property <string> viewer-error;
     in property <bool> viewer-is-video;
-    in property <string> viewer-duration;
     in property <bool> viewer-loading;
     in property <bool> viewer-has-prev;
     in property <bool> viewer-has-next;
@@ -115,7 +112,6 @@ export component AppWindow inherits Window {
     callback remove-folder(string);
     callback sort-selected(int);
     callback view-mode-selected(int);
-    callback video-launch-selected(int);
     callback wheel-action-selected(int);
     callback tile-size-committed(float);
     callback columns-changed(int, length);
@@ -208,8 +204,6 @@ export component AppWindow inherits Window {
                     } else if (e.text == "s" || e.text == "S") && !e.modifiers.control {
                         viewer.poke();
                         Slide.toggle-shuffle();
-                    } else if (e.text == "m" || e.text == "M") && !e.modifiers.control {
-                        Video.toggle-mute();
                     }
                     return accept;
                 }
@@ -224,79 +218,23 @@ export component AppWindow inherits Window {
                 if viewer.handle-key(e) {
                     return accept;
                 }
-                // F11 toggles full screen for photos and videos.
+                // F11 toggles full screen.
                 if e.text == Key.F11 {
-                    Video.toggle-fullscreen();
+                    Screen.toggle-fullscreen();
                     return accept;
                 }
                 // Esc leaves full screen first, then closes the viewer.
-                if e.text == Key.Escape && Video.fullscreen {
-                    Video.toggle-fullscreen();
+                if e.text == Key.Escape && Screen.fullscreen {
+                    Screen.toggle-fullscreen();
                     return accept;
                 }
                 if (e.text == "h" || e.text == "H") && !e.modifiers.control && !e.modifiers.alt {
                     root.viewer-favorite-toggle();
                     return accept;
                 }
-                if root.viewer-is-video && !e.modifiers.control && !e.modifiers.alt {
-                    viewer.poke();
-                    if e.text == Key.Space || e.text == Key.Return || e.text == "k" || e.text == "K" {
-                        viewer.toggle-play();
-                        return accept;
-                    }
-                    if e.text == "j" || e.text == "J" {
-                        Video.seek-by(-10000);
-                        return accept;
-                    }
-                    if e.text == "l" || e.text == "L" {
-                        Video.seek-by(10000);
-                        return accept;
-                    }
-                    if e.modifiers.shift && e.text == Key.LeftArrow {
-                        Video.seek-by(-5000);
-                        return accept;
-                    }
-                    if e.modifiers.shift && e.text == Key.RightArrow {
-                        Video.seek-by(5000);
-                        return accept;
-                    }
-                    if e.text == "r" || e.text == "R" {
-                        Video.toggle-loop-key();
-                        return accept;
-                    }
-                    if e.text == "s" || e.text == "S" {
-                        Video.toggle-shuffle();
-                        return accept;
-                    }
-                    if e.text == ">" || (e.modifiers.shift && e.text == ".") {
-                        Video.rate-step(1);
-                        return accept;
-                    }
-                    if e.text == "<" || (e.modifiers.shift && e.text == ",") {
-                        Video.rate-step(-1);
-                        return accept;
-                    }
-                    if e.text == "m" || e.text == "M" {
-                        Video.toggle-mute();
-                        return accept;
-                    }
-                    if e.text == "f" || e.text == "F" {
-                        Video.toggle-fullscreen();
-                        return accept;
-                    }
-                    if e.text == Key.UpArrow {
-                        Video.volume-step(0.1);
-                        return accept;
-                    }
-                    if e.text == Key.DownArrow {
-                        Video.volume-step(-0.1);
-                        return accept;
-                    }
-                    if e.text.character-count == 1 && e.text.is-float() {
-                        // 0-9: jump to 0%..90%
-                        Video.seek-fraction(e.text.to-float() / 10);
-                        return accept;
-                    }
+                if root.viewer-is-video && (e.text == Key.Return || e.text == Key.Space) {
+                    root.viewer-play();
+                    return accept;
                 }
                 if e.text == Key.Escape || e.text == Key.Backspace {
                     root.viewer-close();
@@ -829,7 +767,6 @@ export component AppWindow inherits Window {
                                 confirm-delete: root.confirm-delete;
                                 confirm-delete-toggled(on) => { root.confirm-delete-toggled(on); }
                                 view-mode <=> root.view-mode;
-                                video-launch <=> root.video-launch;
                                 wheel-action <=> root.wheel-action;
                                 tile-size <=> root.tile-size;
                                 folders: root.roots;
@@ -837,7 +774,6 @@ export component AppWindow inherits Window {
                                 mock: root.mock;
                                 sort-selected(i) => { root.sort-selected(i); }
                                 view-mode-selected(i) => { root.view-mode-selected(i); }
-                                video-launch-selected(i) => { root.video-launch-selected(i); }
                                 wheel-action-selected(i) => { root.wheel-action-selected(i); }
                                 tile-size-committed(v) => { root.tile-size-committed(v); }
                                 add-folder => { root.add-folder(); }
@@ -916,7 +852,6 @@ export component AppWindow inherits Window {
             position: root.viewer-position;
             error: root.viewer-error;
             is-video: root.viewer-is-video;
-            duration: root.viewer-duration;
             loading: root.viewer-loading;
             has-prev: root.viewer-has-prev;
             has-next: root.viewer-has-next;

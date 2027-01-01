@@ -1509,7 +1509,7 @@ dependencies = [
 
 [[package]]
 name = "gallery-core"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1524,14 +1524,13 @@ dependencies = [
 
 [[package]]
 name = "gallery-win"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
  "gallery-core",
  "log",
  "windows 0.101.0",
- "windows-core 0.101.0",
 ]
 
 [[package]]
@@ -4927,7 +4926,7 @@ dependencies = [
 
 [[package]]
 name = "vcgallery"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "anyhow",
  "chrono",

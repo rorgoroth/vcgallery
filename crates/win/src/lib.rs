@@ -10,9 +10,6 @@
 //!   COM objects never cross threads; each thread gets its own WIC factory.
 //! * `pick_folder`, `open_with_default` and `reveal_in_explorer` show UI and
 //!   should be called from the UI thread (or a thread that pumps messages).
-//! * [`VideoPlayer`] runs each video on its own thread (multithreaded COM
-//!   apartment); its methods only post commands and never block, and its
-//!   callbacks run on that thread.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,7 +18,6 @@ use anyhow::Result;
 use gallery_core::{MediaKind, Metadata, MetadataProvider};
 
 mod com;
-mod player;
 mod power;
 mod props;
 mod service;
@@ -32,7 +28,6 @@ mod wic;
 mod window;
 
 pub use com::{filetime_to_unix, is_cloud_placeholder};
-pub use player::{PlayerEvent, VideoPlayer};
 #[doc(hidden)]
 pub use props::{read_metadata_with, StoreMode};
 #[doc(hidden)]

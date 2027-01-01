@@ -10,10 +10,9 @@ use anyhow::Result;
 use gallery_core::library::{LibraryConfig, LibraryEvent, LibraryHandle};
 use gallery_core::timeline::{Row, Section};
 use gallery_core::{Filter, MediaItem, MetadataProvider, NoMetadata, SortKey};
-use gallery_win::{PlayerEvent, Rgba, ThumbnailService, VideoPlayer};
+use gallery_win::{Rgba, ThumbnailService};
 
 use crate::mock::{self, MockLibrary, MockThumbs};
-use crate::mock_player::{MockPlayer, MockVideo};
 
 /// Receives library events on a background thread.
 pub type EventSink = Arc<dyn Fn(LibraryEvent) + Send + Sync>;
@@ -29,11 +28,6 @@ pub mod keys {
     pub const NAV_COLLAPSED: &str = "nav_collapsed";
     /// Written by `LibraryHandle::set_roots` (newline-separated paths).
     pub const ROOTS: &str = "roots";
-    /// Video playback: volume 0..1, mute and loop.
-    pub const VOLUME: &str = "volume";
-    pub const MUTED: &str = "muted";
-    pub const LOOP: &str = "loop";
-    pub const SHUFFLE: &str = "shuffle";
     /// The day (YYYY-MM-DD) the user hid the "On this day" banner.
     pub const OTD_DISMISSED: &str = "otd_dismissed";
     /// Slideshow: seconds per photo, and whether the order is shuffled.
@@ -43,9 +37,6 @@ pub mod keys {
     pub const MAIN_WINDOW: &str = "main_window";
     /// Gallery layout: "grid" (square tiles) or "mosaic" (aspect-ratio rows).
     pub const VIEW_MODE: &str = "view_mode";
-    /// Video activation: "internal" (play in the app) or "external"
-    /// (the system's default video player).
-    pub const VIDEO_LAUNCH: &str = "video_launch";
     /// The viewer's mouse wheel: "navigate" (previous / next item) or "zoom".
     pub const WHEEL_ACTION: &str = "wheel_action";
 }
@@ -78,7 +69,7 @@ impl Backend {
         match gallery_core::index::Index::open(&db_path) {
             Ok(index) => {
                 for key in
-                    [keys::SORT, keys::TILE_SIZE, keys::NAV_COLLAPSED, keys::ROOTS, keys::VOLUME, keys::MUTED, keys::LOOP, keys::SHUFFLE, keys::OTD_DISMISSED, keys::SLIDE_INTERVAL, keys::SLIDE_SHUFFLE, keys::MAIN_WINDOW, keys::VIEW_MODE, keys::VIDEO_LAUNCH, keys::WHEEL_ACTION, keys::CONFIRM_DELETE]
+                    [keys::SORT, keys::TILE_SIZE, keys::NAV_COLLAPSED, keys::ROOTS, keys::OTD_DISMISSED, keys::SLIDE_INTERVAL, keys::SLIDE_SHUFFLE, keys::MAIN_WINDOW, keys::VIEW_MODE, keys::WHEEL_ACTION, keys::CONFIRM_DELETE]
                 {
                     match index.get_setting(key) {
                         Ok(Some(v)) => {
@@ -277,94 +268,6 @@ impl Platform {
             Platform::Real => gallery_win::pick_folder(owner),
             Platform::Mock => mock::pick_folder(existing),
         }
-    }
-
-    /// Start playing `item` in the app, frames fitted to `max_w` x `max_h`
-    /// physical pixels. Callbacks arrive on a player thread.
-    pub fn open_player(
-        self,
-        item: &MediaItem,
-        max_w: u32,
-        max_h: u32,
-        autoplay: bool,
-        on_frame_ready: impl Fn() + Send + Sync + 'static,
-        on_event: impl Fn(PlayerEvent) + Send + Sync + 'static,
-    ) -> Result<Player> {
-        match self {
-            Platform::Real => {
-                VideoPlayer::open(&item.path, max_w, max_h, autoplay, on_frame_ready, on_event).map(Player::Real)
-            }
-            Platform::Mock => {
-                let video = MockVideo {
-                    id: item.id,
-                    width: item.meta.width.unwrap_or(1920),
-                    height: item.meta.height.unwrap_or(1080),
-                    duration_ms: item.meta.duration_ms.unwrap_or(30_000),
-                    fail: std::env::var("VCG_MOCK_VIDEO_ERROR").is_ok_and(|v| v == "1"),
-                };
-                Ok(Player::Mock(MockPlayer::open(video, max_w, max_h, autoplay, on_frame_ready, on_event)))
-            }
-        }
-    }
-}
-
-/// An in-app video player: Media Foundation, or the mock test pattern.
-/// Dropping it stops playback (and audio) and joins its thread.
-pub enum Player {
-    Real(VideoPlayer),
-    Mock(MockPlayer),
-}
-
-macro_rules! dispatch {
-    ($self:ident, $p:ident => $e:expr) => {
-        match $self {
-            Player::Real($p) => $e,
-            Player::Mock($p) => $e,
-        }
-    };
-}
-
-impl Player {
-    /// The newest frame not yet taken, if any.
-    pub fn take_frame(&self) -> Option<Rgba> {
-        dispatch!(self, p => p.take_frame())
-    }
-
-    pub fn play(&self) {
-        dispatch!(self, p => p.play())
-    }
-
-    pub fn pause(&self) {
-        dispatch!(self, p => p.pause())
-    }
-
-    #[allow(dead_code)] // the app tracks state from events; kept for completeness
-    pub fn is_playing(&self) -> bool {
-        dispatch!(self, p => p.is_playing())
-    }
-
-    pub fn seek(&self, position_ms: u64) {
-        dispatch!(self, p => p.seek(position_ms))
-    }
-
-    pub fn set_volume(&self, volume: f32) {
-        dispatch!(self, p => p.set_volume(volume))
-    }
-
-    pub fn set_muted(&self, muted: bool) {
-        dispatch!(self, p => p.set_muted(muted))
-    }
-
-    pub fn set_looping(&self, looping: bool) {
-        dispatch!(self, p => p.set_looping(looping))
-    }
-
-    pub fn set_rate(&self, rate: f32) {
-        dispatch!(self, p => p.set_rate(rate))
-    }
-
-    pub fn set_output_size(&self, max_w: u32, max_h: u32) {
-        dispatch!(self, p => p.set_output_size(max_w, max_h))
     }
 }
 

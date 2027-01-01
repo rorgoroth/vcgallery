@@ -11,8 +11,9 @@ A native, local gallery for your photos and videos. No account, no cloud, no web
 - One timeline for photos and videos, with Favorites, On this day and a folder tree.
 - Sort by recently added (default), date taken, date modified or name. Mosaic or grid layout.
 - Select several items and delete them together. Confirmation can be turned off in Settings.
-- Viewer with zoom, slideshow, and rotate and save for JPEG and PNG.
-- Built-in video playback and WebP support. HEIC, RAW and HEVC need the matching Windows codecs.
+- Photo viewer with zoom, slideshow, and rotate and save for JPEG and PNG.
+- Videos open in your default video player.
+- Built-in WebP support. HEIC, RAW and HEVC need the matching Windows codecs.
 - Scans your Pictures and Videos folders; add any others. Online-only OneDrive and iCloud files are never downloaded in the background.
 
 It does not register itself as an image viewer unless you tick that option in the installer. To open a single file, run `vcgallery.exe <file>`.
@@ -39,7 +40,7 @@ To uninstall, use Settings > Apps. Delete `%LOCALAPPDATA%\vcGALLERY` to remove t
 | F5 | Rescan (gallery), slideshow (viewer) |
 | + / - | Larger / smaller tiles |
 | Ctrl+S | Save a rotation |
-| Space, J / L, M, F | Video: play/pause, skip 10 s, mute, full screen |
+| F11 | Full screen (viewer) |
 
 ## Privacy
 

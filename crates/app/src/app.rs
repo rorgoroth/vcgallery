@@ -22,9 +22,8 @@ use crate::grid::{GridModel, Nav, ThumbCache};
 use crate::main_window::Geometry;
 use crate::scrub::Scrub;
 use crate::slideshow::SlideCtl;
-use crate::video::VideoCtl;
 use crate::viewer::{DecodeWorker, ViewerState};
-use crate::{util, AppWindow, FolderEntry, ScrubTick, Video};
+use crate::{util, AppWindow, FolderEntry, ScrubTick};
 
 thread_local! {
     // Already `const`: Clippy misfires on this lint when targeting windows-gnu.
@@ -112,7 +111,6 @@ pub struct App {
     pub thumbs: Rc<RefCell<ThumbCache>>,
     pub viewer: RefCell<ViewerState>,
     pub decoder: DecodeWorker,
-    pub video: VideoCtl,
     pub(crate) slide: SlideCtl,
     pub(crate) all_items: RefCell<Arc<Vec<MediaItem>>>,
     roots: RefCell<Vec<PathBuf>>,
@@ -140,8 +138,6 @@ pub struct App {
     top_row: Cell<usize>,
     /// Mosaic layout (aspect-ratio rows) instead of the square-tile grid.
     mosaic: Cell<bool>,
-    /// Videos open in the system's default player instead of the in-app one.
-    video_launch: Cell<bool>,
     /// The viewer's mouse wheel zooms (instead of stepping items).
     wheel_zoom: Cell<bool>,
     /// Timeline scrubber geometry, rebuilt on each layout change.
@@ -193,7 +189,6 @@ impl App {
             grid,
             thumbs,
             viewer: RefCell::new(ViewerState::default()),
-            video: VideoCtl::default(),
             slide: SlideCtl::default(),
             all_items: RefCell::new(Arc::new(Vec::new())),
             roots: RefCell::new(Vec::new()),
@@ -211,7 +206,6 @@ impl App {
             tile_px: Cell::new(TILE_DEFAULT),
             top_row: Cell::new(0),
             mosaic: Cell::new(true),
-            video_launch: Cell::new(false),
             wheel_zoom: Cell::new(false),
             scrub: RefCell::new(Scrub::default()),
             scrub_row: Cell::new(usize::MAX),
@@ -257,9 +251,6 @@ impl App {
         self.mosaic.set(mosaic);
         self.grid.set_mosaic(mosaic);
         ui.set_view_mode(if mosaic { 1 } else { 0 });
-        let video_launch = matches!(s.get(keys::VIDEO_LAUNCH).map(String::as_str), Some("external"));
-        self.video_launch.set(video_launch);
-        ui.set_video_launch(if video_launch { 1 } else { 0 });
         let wheel_zoom = matches!(s.get(keys::WHEEL_ACTION).map(String::as_str), Some("zoom"));
         self.wheel_zoom.set(wheel_zoom);
         ui.set_wheel_action(if wheel_zoom { 1 } else { 0 });
@@ -279,7 +270,6 @@ impl App {
         self.grid.relayout(columns, &|s, c| self.backend.layout_rows(s, c));
         self.main_saved.set(s.get(keys::MAIN_WINDOW).and_then(|v| Geometry::decode(v)));
         self.track_main_window();
-        self.load_video_prefs(&startup.settings);
         self.load_slide_prefs(&startup.settings);
         *self.otd_dismissed.borrow_mut() = s.get(keys::OTD_DISMISSED).cloned().unwrap_or_default();
         *self.roots.borrow_mut() = startup.roots;
@@ -311,7 +301,6 @@ impl App {
                     self.regroup(true);
                 }
                 self.update_status();
-                self.maybe_open_first_video();
             }
             LibraryEvent::Progress { done, total } => {
                 self.scanning.set(true);
@@ -626,7 +615,7 @@ impl App {
                     self.viewer.borrow_mut().flat = f;
                     ui.set_viewer_position(format!("{} of {}", util::thousands(f + 1), util::thousands(n)).into());
                     ui.set_viewer_has_prev(f > 0);
-                    self.refresh_has_next();
+                    ui.set_viewer_has_next(f + 1 < n);
                 }
                 // Nothing left to show: the gallery takes over (it may not be shown yet).
                 None if n == 0 => self.close_viewer(),
@@ -842,16 +831,6 @@ impl App {
         self.grid.set_mosaic(mosaic);
         self.backend.set_setting(keys::VIEW_MODE, if mosaic { "mosaic" } else { "grid" });
         self.regroup(false);
-    }
-
-    /// Play videos in the app, or open them with the system's default player.
-    pub fn set_video_launch(&self, index: i32) {
-        let external = index == 1;
-        if external == self.video_launch.get() {
-            return;
-        }
-        self.video_launch.set(external);
-        self.backend.set_setting(keys::VIDEO_LAUNCH, if external { "external" } else { "internal" });
     }
 
     /// What the viewer's mouse wheel does: step items or zoom.
@@ -1183,11 +1162,9 @@ impl App {
     }
 
     /// Open the item at `flat` (a tile click or Enter): a video goes straight
-    /// to the external player when the setting asks for that; everything else
-    /// opens the viewer. Slideshows call `show_viewer_at` directly and are not
-    /// affected.
+    /// to the system's default player; a photo opens in the viewer.
     fn open_flat(&self, flat: usize) {
-        if self.video_launch.get() && self.grid.is_video_at(flat) {
+        if self.grid.is_video_at(flat) {
             self.launch_video_externally(flat);
             return;
         }
@@ -1322,7 +1299,6 @@ pub fn wire(ui: &AppWindow) {
     ui.on_toggle_folder(|p| with_app(|a| a.toggle_folder(&p)));
     ui.on_sort_selected(|i| with_app(|a| a.set_sort(i)));
     ui.on_view_mode_selected(|i| with_app(|a| a.set_view_mode(i)));
-    ui.on_video_launch_selected(|i| with_app(|a| a.set_video_launch(i)));
     ui.on_wheel_action_selected(|i| with_app(|a| a.set_wheel_action(i)));
     ui.on_tile_size_committed(|v| with_app(|a| a.commit_tile_size(v)));
     ui.on_columns_changed(|c, px| with_app(|a| a.columns_changed(c, px)));
@@ -1359,23 +1335,7 @@ pub fn wire(ui: &AppWindow) {
     ui.on_viewer_rotate(|turns| with_app(|a| a.viewer_rotate(turns)));
     ui.on_viewer_save(|| with_app(|a| a.viewer_save()));
 
-    crate::viewer::wire_zoom(ui);
+    crate::viewer::wire_viewer(ui);
     crate::slideshow::wire(ui);
 
-    let video = ui.global::<Video>();
-    video.on_toggle_play(|| with_app(|a| a.video_toggle()));
-    video.on_replay(|| with_app(|a| a.video_replay()));
-    video.on_scrub(|f, done| with_app(|a| a.video_scrub(f, done)));
-    video.on_seek_by(|ms| with_app(|a| a.video_seek_by(ms)));
-    video.on_seek_fraction(|f| with_app(|a| a.video_seek_fraction(f)));
-    video.on_set_volume(|v, done| with_app(|a| a.video_set_volume(v, done)));
-    video.on_volume_step(|d| with_app(|a| a.video_volume_step(d)));
-    video.on_toggle_mute(|| with_app(|a| a.video_toggle_mute()));
-    video.on_toggle_loop(|| with_app(|a| a.video_toggle_loop()));
-    video.on_toggle_loop_key(|| with_app(|a| a.video_toggle_loop_hint()));
-    video.on_toggle_shuffle(|| with_app(|a| a.video_toggle_shuffle()));
-    video.on_set_rate(|r| with_app(|a| a.video_set_rate(r)));
-    video.on_rate_step(|d| with_app(|a| a.video_rate_step(d)));
-    video.on_toggle_fullscreen(|| with_app(|a| a.toggle_fullscreen()));
-    video.on_resized(|| with_app(|a| a.video_resized()));
 }

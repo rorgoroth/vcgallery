@@ -63,8 +63,6 @@ export component SettingsPage inherits Rectangle {
     in-out property <int> sort-index;
     // 0 square-tile grid, 1 mosaic (aspect-ratio rows).
     in-out property <int> view-mode;
-    // 0 videos play in the app, 1 they open in the external default player.
-    in-out property <int> video-launch;
     // 0 the viewer's wheel steps items, 1 it zooms.
     in-out property <int> wheel-action;
     in property <bool> confirm-delete;
@@ -75,7 +73,6 @@ export component SettingsPage inherits Rectangle {
     in property <bool> mock;
     callback sort-selected(int);
     callback view-mode-selected(int);
-    callback video-launch-selected(int);
     callback wheel-action-selected(int);
     callback tile-size-committed(float);
     callback add-folder;
@@ -243,18 +240,6 @@ export component SettingsPage inherits Rectangle {
 
             SectionLabel {
                 text: "Viewer";
-            }
-
-            Card {
-                glyph: "\u{E714}";
-                title: "Video playback";
-                description: "Play videos inside vcGALLERY, or hand them to your system's default video player when you open one from the gallery. Slideshows and the player inside the viewer always play in the app.";
-                ComboBox {
-                    width: 180px;
-                    model: ["Play in the app", "Open in external player"];
-                    current-index <=> root.video-launch;
-                    selected => { root.video-launch-selected(self.current-index); }
-                }
             }
 
             Card {
