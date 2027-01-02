@@ -5,9 +5,14 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use chrono::{FixedOffset, Local, NaiveDateTime, TimeZone};
 use image_webp::WebPDecoder;
+
+/// The most pixels decoded at once: the largest plain WebP (16384 x 16384),
+/// 1 GiB as RGBA. An extended header can claim far more, and a failed
+/// allocation ends the program.
+const MAX_PIXELS: u64 = 1 << 28;
 
 /// What the library index needs to know, read without decoding any pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,8 +70,11 @@ pub fn decode(path: &Path) -> Result<Decoded> {
     let mut decoder = open(path)?;
     let orientation = read_exif(&mut decoder).orientation.unwrap_or(1);
     let (width, height) = decoder.dimensions();
+    ensure!(u64::from(width) * u64::from(height) <= MAX_PIXELS, "WebP image too large ({width} x {height})");
     let len = decoder.output_buffer_size().context("WebP image too large")?;
-    let mut pixels = vec![0u8; len];
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(len).context("not enough memory for this WebP image")?;
+    pixels.resize(len, 0);
     decoder.read_image(&mut pixels).with_context(|| format!("decoding WebP {}", path.display()))?;
     if !decoder.has_alpha() {
         pixels = pixels.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect();

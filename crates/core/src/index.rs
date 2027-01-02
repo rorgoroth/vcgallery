@@ -64,10 +64,10 @@ impl Index {
         Ok(Index { conn, path: None })
     }
 
-    /// Delete the database file (and its `-wal` / `-shm` / `-journal`
-    /// companions) and create an empty index in its place.
+    /// Set the database file (and its `-wal` / `-shm` / `-journal`
+    /// companions) aside as `.damaged` and create an empty index in its place.
     pub(crate) fn recreate(path: &Path) -> Result<Index> {
-        delete_db_files(path);
+        set_db_aside(path);
         Self::try_open(path).with_context(|| format!("recreating index {}", path.display()))
     }
 
@@ -320,18 +320,25 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn delete_db_files(path: &Path) {
-    let mut candidates = vec![path.to_path_buf()];
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let mut s = path.as_os_str().to_os_string();
+/// Rename rather than delete, so favorites can still be recovered. Only the
+/// latest damaged copy is kept.
+fn set_db_aside(path: &Path) {
+    let with = |base: &Path, suffix: &str| {
+        let mut s = base.as_os_str().to_os_string();
         s.push(suffix);
-        candidates.push(PathBuf::from(s));
-    }
-    for p in candidates {
-        match std::fs::remove_file(&p) {
+        PathBuf::from(s)
+    };
+    let aside = with(path, ".damaged");
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let (from, to) = (with(path, suffix), with(&aside, suffix));
+        let _ = std::fs::remove_file(&to);
+        match std::fs::rename(&from, &to) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => log::warn!("index: cannot delete {}: {e}", p.display()),
+            Err(e) => {
+                log::warn!("index: cannot move {} aside: {e}", from.display());
+                let _ = std::fs::remove_file(&from);
+            }
         }
     }
 }
@@ -585,6 +592,7 @@ mod tests {
         std::fs::write(dir.path().join("library.db-wal"), b"junk").unwrap();
         let mut ix = Index::open(&db).unwrap();
         assert!(ix.load_all().unwrap().is_empty());
+        assert!(dir.path().join(format!("{}.damaged", db.file_name().unwrap().to_str().unwrap())).exists());
         ix.upsert(&[(entry("a.jpg", MediaKind::Photo, 1, 10), Metadata::default())]).unwrap();
         drop(ix);
         assert_eq!(Index::open(&db).unwrap().load_all().unwrap().len(), 1);

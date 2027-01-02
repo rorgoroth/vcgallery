@@ -247,7 +247,10 @@ export component AppWindow inherits Window {
                 } else if e.text == Key.End {
                     root.viewer-jump(true);
                 } else if e.text == Key.Delete {
-                    viewer.ask-delete();
+                    // Holding the key down must not work through the folder.
+                    if !e.repeat {
+                        viewer.ask-delete();
+                    }
                 } else {
                     return reject;
                 }
@@ -289,7 +292,9 @@ export component AppWindow inherits Window {
                 return reject;
             }
             if e.text == Key.Delete {
-                root.delete-selection();
+                if !e.repeat {
+                    root.delete-selection();
+                }
             } else if e.modifiers.control && (e.text == "a" || e.text == "A") {
                 root.select-all();
             } else if e.text == Key.LeftArrow {

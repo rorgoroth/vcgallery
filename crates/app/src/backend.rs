@@ -2,6 +2,7 @@
 //! the mock one. Everything the UI needs goes through [`Backend`] (owned by the
 //! UI thread) or [`Platform`] (a `Copy` token usable from worker threads).
 
+use std::io::Write as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -209,6 +210,14 @@ impl Platform {
         }
     }
 
+    /// Whether reading the file would make OneDrive, iCloud, ... download it.
+    pub fn is_cloud_only(self, path: &Path) -> bool {
+        match self {
+            Platform::Real => gallery_win::is_cloud_placeholder(path),
+            Platform::Mock => false,
+        }
+    }
+
     /// A large frame of a video for the viewer.
     pub fn video_frame(self, id: i64, path: &Path, size: u32) -> Result<Rgba> {
         match self {
@@ -276,17 +285,50 @@ impl Platform {
 fn save_rotation(path: &Path, turns: u8) -> Result<(u64, i64)> {
     let data = std::fs::read(path)?;
     let rotated = gallery_core::rotate::rotate_file(path, &data, turns)?;
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".vcg-tmp");
-    let temp = path.with_file_name(name);
-    let written = std::fs::write(&temp, rotated).map_err(Into::into).and_then(|()| gallery_win::replace_file(path, &temp));
+    let (temp, mut file) = create_temp(path)?;
+    // On disk before the original goes, so a power cut can't leave it empty.
+    let written = file.write_all(&rotated).and_then(|()| file.sync_all());
+    drop(file);
     if let Err(e) = written {
         let _ = std::fs::remove_file(&temp);
-        return Err(e);
+        return Err(e.into());
+    }
+    if let Err(e) = gallery_win::replace_file(path, &temp) {
+        recover_replace(path, &temp, e)?;
     }
     let meta = std::fs::metadata(path)?;
     let modified = meta.modified()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     Ok((meta.len(), modified))
+}
+
+/// A new file beside `path`. An existing one is never reused: it may be the
+/// only copy left by an earlier failed save.
+fn create_temp(path: &Path) -> Result<(PathBuf, std::fs::File)> {
+    let mut n = 0;
+    loop {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(if n == 0 { ".vcg-tmp".to_string() } else { format!(".{n}.vcg-tmp") });
+        let temp = path.with_file_name(name);
+        match std::fs::File::create_new(&temp) {
+            Ok(file) => return Ok((temp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// Swapping `temp` in failed. Windows can fail with the original already
+/// gone, so `temp` is only deleted while the original is still there.
+fn recover_replace(path: &Path, temp: &Path, error: anyhow::Error) -> Result<()> {
+    let kept = || format!("the rotated copy is kept as {}", temp.display());
+    match path.try_exists() {
+        Ok(true) => {
+            let _ = std::fs::remove_file(temp);
+            Err(error)
+        }
+        Ok(false) if std::fs::rename(temp, path).is_ok() => Ok(()),
+        _ => Err(error.context(kept())),
+    }
 }
 
 /// The folders to scan at launch. The defaults apply only while no list has
@@ -303,6 +345,28 @@ pub fn parse_roots(s: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_swap_never_loses_both_copies() {
+        let dir = std::env::temp_dir().join(format!("vcgallery-swap-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("photo.jpg");
+        std::fs::write(&photo, "old").unwrap();
+
+        let (temp, _) = create_temp(&photo).unwrap();
+        let (second, _) = create_temp(&photo).unwrap();
+        assert_ne!(temp, second);
+        std::fs::write(&temp, "new").unwrap();
+
+        // Original still there: the copy goes, the error stays.
+        assert!(recover_replace(&photo, &second, anyhow::anyhow!("no")).is_err());
+        assert!(!second.exists());
+        // Original gone: the copy takes its place.
+        std::fs::remove_file(&photo).unwrap();
+        recover_replace(&photo, &temp, anyhow::anyhow!("no")).unwrap();
+        assert_eq!(std::fs::read_to_string(&photo).unwrap(), "new");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn saving_a_rotation_overwrites_the_photo() {

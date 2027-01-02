@@ -297,6 +297,10 @@ impl App {
                 if v.full.contains_key(&it.id) || v.inflight.contains(&it.id) {
                     continue;
                 }
+                // Only the file on screen may be downloaded, not its neighbours.
+                if f != flat && self.platform.is_cloud_only(&it.path) {
+                    continue;
+                }
                 v.inflight.insert(it.id);
                 jobs.push(DecodeJob { id: it.id, path: it.path.clone(), video: it.kind == MediaKind::Video, detail: false, width: w, height: h });
             }
@@ -315,7 +319,7 @@ impl App {
         };
         let job = {
             let mut v = self.viewer.borrow_mut();
-            if v.full.contains_key(&it.id) || v.inflight.contains(&it.id) {
+            if v.full.contains_key(&it.id) || v.inflight.contains(&it.id) || self.platform.is_cloud_only(&it.path) {
                 return;
             }
             v.inflight.insert(it.id);

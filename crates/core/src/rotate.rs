@@ -170,10 +170,22 @@ fn rotate_jpeg(data: &[u8], turns: u8) -> Result<Vec<u8>> {
     let mut at = 2;
     // Where a new EXIF segment would go: after the start marker and any JFIF header.
     let mut insert_at = 2;
-    while let Some(&[0xFF, marker, hi, lo]) = data.get(at..at + 4) {
-        if marker == 0xDA {
-            break; // picture data
+    // Stop at anything unexpected rather than save a guess over the photo.
+    loop {
+        ensure!(data.get(at) == Some(&0xFF), "damaged JPEG file");
+        while data.get(at + 1) == Some(&0xFF) {
+            at += 1; // fill bytes
         }
+        let marker = *data.get(at + 1).context("damaged JPEG file")?;
+        match marker {
+            0xDA | 0xD9 => break, // picture data, or the end
+            0x01 | 0xD0..=0xD8 => {
+                at += 2; // markers with no length
+                continue;
+            }
+            _ => {}
+        }
+        let &[hi, lo] = data.get(at + 2..at + 4).context("damaged JPEG file")? else { bail!("damaged JPEG file") };
         let end = at + 2 + usize::from(u16::from_be_bytes([hi, lo]));
         let body = data.get(at + 4..end).context("damaged JPEG file")?;
         if marker == 0xE0 && at == 2 {
@@ -199,7 +211,9 @@ fn rotate_png(data: &[u8], turns: u8) -> Result<Vec<u8>> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(data)).read_info()?;
     ensure!(reader.info().animation_control.is_none(), "animated PNGs can't be rotated");
     let size = reader.output_buffer_size().context("picture is too large")?;
-    let mut pixels = vec![0u8; size];
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(size).context("picture is too large")?;
+    pixels.resize(size, 0);
     reader.next_frame(&mut pixels)?;
     reader.finish()?; // picks up text stored after the picture
 
@@ -302,6 +316,18 @@ mod tests {
         assert_eq!(orientation_of(&out), 8);
         assert!(out.windows(12).any(|w| w == b"\x01\x31\0\x02\0\0\0\x03ab\0\0"));
         assert!(out.ends_with(SCAN));
+    }
+
+    #[test]
+    fn jpeg_fill_bytes_are_skipped_and_damage_is_refused() {
+        let once = rotate_jpeg(&[&[0xFF, 0xD8][..], SCAN].concat(), 1).unwrap();
+        let mut padded = once.clone();
+        padded.insert(2, 0xFF);
+        let twice = rotate_jpeg(&padded, 1).unwrap();
+        assert_eq!((orientation_of(&twice), twice.len()), (3, padded.len()), "the existing tag is found");
+        for damaged in [&once[..2], &once[..10], &[0xFF, 0xD8, 0x00, 0x11][..]] {
+            assert!(rotate_jpeg(damaged, 1).is_err());
+        }
     }
 
     #[test]
